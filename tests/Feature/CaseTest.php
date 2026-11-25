@@ -306,6 +306,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'priority' => 'high',
@@ -328,21 +329,39 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
             ]);
 
         $response->assertStatus(201);
 
-        $caseNumber = $response->json('data.case_number');
-        $this->assertNotNull($caseNumber);
-        $this->assertMatchesRegularExpression('/^\d{4}-[A-Z_]+-\d{5}$/', $caseNumber);
+        // The visible format is tenant-configurable (Spec 65), so assert the
+        // invariants instead: a non-empty code plus the canonical per-tenant
+        // sequence in case_number_seq (G24).
+        $first = ImmigrationCase::find($response->json('data.id'));
+        $this->assertNotEmpty($first->case_number);
+        $this->assertSame(1, (int) $first->case_number_seq);
+
+        $second = ImmigrationCase::find(
+            $this->actingAs($this->adminUser, 'sanctum')
+                ->postJson('/api/cases', [
+                    'primary_applicant_type' => 'client',
+                    'client_id' => $this->client->id,
+                    'case_type_id' => $this->caseType->id,
+                ])
+                ->assertStatus(201)
+                ->json('data.id')
+        );
+        $this->assertSame(2, (int) $second->case_number_seq);
+        $this->assertNotSame($first->case_number, $second->case_number);
     }
 
     public function test_create_case_requires_client_id(): void
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'case_type_id' => $this->caseType->id,
             ]);
 
@@ -354,6 +373,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
             ]);
 
@@ -367,6 +387,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $otherClient->id,
                 'case_type_id' => $this->caseType->id,
             ]);
@@ -379,6 +400,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->regularUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
             ]);
@@ -390,6 +412,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
             ]);
@@ -728,6 +751,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
             ]);
@@ -773,6 +797,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'companion_ids' => $companions->pluck('id')->toArray(),
@@ -816,6 +841,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'companion_ids' => $companions->pluck('id')->toArray(),
@@ -835,6 +861,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'companion_ids' => $companions->pluck('id')->toArray(),
@@ -949,6 +976,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'assigned_to' => $this->consultorUser->id,
@@ -965,6 +993,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'assigned_to' => $otherUser->id,
@@ -1024,6 +1053,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'assigned_to' => $activeConsultor->id,
@@ -1043,6 +1073,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'assigned_to' => $adminUser->id,
@@ -1062,6 +1093,7 @@ class CaseTest extends TestCase
 
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'assigned_to' => $inactiveConsultor->id,
@@ -1075,6 +1107,7 @@ class CaseTest extends TestCase
     {
         $response = $this->actingAs($this->adminUser, 'sanctum')
             ->postJson('/api/cases', [
+                'primary_applicant_type' => 'client',
                 'client_id' => $this->client->id,
                 'case_type_id' => $this->caseType->id,
                 'assigned_to' => null,
