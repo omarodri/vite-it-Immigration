@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Models\InvitationCode;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Activitylog\Models\Activity;
@@ -158,12 +159,22 @@ class ActivityLogTest extends TestCase
 
     public function test_registration_generates_activity_log(): void
     {
+        InvitationCode::create([
+            'tenant_id' => $this->admin->tenant_id,
+            'code' => 'ACTIVITY-LOG-CODE',
+            'email' => null,
+            'uses_remaining' => 1,
+            'expires_at' => null,
+            'created_by' => $this->admin->id,
+        ]);
+
         $this->postJson('/api/register', [
             'name' => 'Registered User',
             'email' => 'registered@example.com',
             'password' => 'password123',
             'password_confirmation' => 'password123',
-        ]);
+            'invitation_code' => 'ACTIVITY-LOG-CODE',
+        ])->assertStatus(201);
 
         $user = User::where('email', 'registered@example.com')->first();
 
@@ -259,7 +270,10 @@ class ActivityLogTest extends TestCase
 
     public function test_activity_logs_are_paginated(): void
     {
-        $baseCount = Activity::count();
+        // Baseline from the endpoint itself: it is tenant-scoped, Activity::count() is not.
+        $baseCount = $this->actingAs($this->admin)
+            ->getJson('/api/activity-logs?per_page=10')
+            ->json('total');
 
         for ($i = 0; $i < 25; $i++) {
             activity('test')->causedBy($this->admin)->log("Event {$i}");

@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\Tenant;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
 
@@ -18,6 +19,10 @@ class UserFactory extends Factory
     public function definition(): array
     {
         return [
+            // Every non-super-admin user belongs to a tenant (TenantMiddleware
+            // returns 403 no_tenant otherwise). Override with tenant_id => null
+            // for platform-level super-admins.
+            'tenant_id' => Tenant::factory(),
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
