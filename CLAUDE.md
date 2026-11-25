@@ -64,7 +64,10 @@ php artisan schedule:run # Run scheduled tasks (cron: * * * * *)
 php artisan migrate      # Run database migrations
 php artisan migrate:fresh --seed  # Reset and seed database (dev only)
 
-# Testing
+# Testing — runs on MySQL DB `vite_it_testing` (phpunit.xml). One-time setup:
+#   CREATE DATABASE vite_it_testing CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+# tests/TestCase.php aborts unless the DB name ends in "_testing" (protects dev DB).
+php artisan config:clear                # ALWAYS before phpunit if config was cached
 ./vendor/bin/phpunit                    # Run all PHP tests
 ./vendor/bin/phpunit tests/Unit         # Run unit tests only
 ./vendor/bin/phpunit tests/Feature      # Run feature tests only

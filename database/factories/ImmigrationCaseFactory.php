@@ -17,6 +17,12 @@ class ImmigrationCaseFactory extends Factory
     protected $model = ImmigrationCase::class;
 
     /**
+     * Process-wide counter for case_number_seq (Spec 65, G24). Globally unique
+     * values also satisfy the UNIQUE (tenant_id, case_number_seq) constraint.
+     */
+    private static int $seq = 0;
+
+    /**
      * Define the model's default state.
      *
      * @return array<string, mixed>
@@ -35,6 +41,7 @@ class ImmigrationCaseFactory extends Factory
         return [
             'tenant_id' => Tenant::factory(),
             'case_number' => $this->generateCaseNumber(),
+            'case_number_seq' => ++self::$seq,
             'client_id' => Client::factory(),
             'case_type_id' => CaseType::factory(),
             'assigned_to' => null,

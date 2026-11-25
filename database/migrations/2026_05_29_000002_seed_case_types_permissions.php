@@ -20,12 +20,12 @@ return new class extends Migration
 
         // super-admin y admin: acceso total
         foreach (['super-admin', 'admin'] as $roleName) {
-            $role = Role::findByName($roleName);
+            $role = Role::where('name', $roleName)->where('guard_name', 'web')->first();
             $role?->givePermissionTo($permissions);
         }
 
         // consultor: solo lectura
-        Role::findByName('consultor')?->givePermissionTo(
+        Role::where('name', 'consultor')->where('guard_name', 'web')->first()?->givePermissionTo(
             Permission::findByName('case_types.view')
         );
 

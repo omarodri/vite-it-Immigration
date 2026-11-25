@@ -13,7 +13,7 @@ return new class extends Migration {
         ]);
 
         foreach (['super-admin', 'admin', 'consultor', 'apoyo'] as $roleName) {
-            Role::findByName($roleName)?->givePermissionTo($perm);
+            Role::where('name', $roleName)->where('guard_name', 'web')->first()?->givePermissionTo($perm);
         }
     }
 
