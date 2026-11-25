@@ -83,12 +83,30 @@
                                         <!-- Related Case -->
                                         <div>
                                             <label for="taskCase">{{ $t('scrum_task_case') }}</label>
-                                            <select id="taskCase" v-model="form.case_id" class="form-select mt-1">
-                                                <option :value="null">&mdash;</option>
-                                                <option v-for="c in cases" :key="c.id" :value="c.id">
-                                                    {{ c.case_number }} — {{ c.client_name }}
-                                                </option>
-                                            </select>
+                                            <Multiselect
+                                                id="taskCase"
+                                                v-model="selectedCase"
+                                                :options="caseOptions"
+                                                :loading="isLoadingCases"
+                                                :internal-search="false"
+                                                label="label"
+                                                track-by="id"
+                                                :placeholder="$t('scrum_task_case_search')"
+                                                :allow-empty="true"
+                                                :show-labels="false"
+                                                :clear-on-select="false"
+                                                class="custom-multiselect mt-1 dark:bg-gray-900 dark:text-white"
+                                                @search-change="onCaseSearch"
+                                                @select="onCaseSelected"
+                                                @remove="onCaseCleared"
+                                            >
+                                                <template #noResult>
+                                                    <span class="text-sm text-gray-400">{{ $t('scrum_task_case_no_results') }}</span>
+                                                </template>
+                                                <template #noOptions>
+                                                    <span class="text-sm text-gray-400">{{ $t('scrum_task_case_search') }}</span>
+                                                </template>
+                                            </Multiselect>
                                         </div>
 
                                         <!-- Created at (readonly in edit mode) -->
@@ -116,7 +134,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { TransitionRoot, TransitionChild, Dialog, DialogPanel, DialogOverlay } from '@headlessui/vue';
 import { useI18n } from 'vue-i18n';
 import IconX from '@/components/icon/icon-x.vue';
@@ -124,12 +142,15 @@ import { useModalGuard } from '@/composables/useModalGuard';
 import { useScrumStore } from '@/stores/scrum';
 import scrumService from '@/services/scrumService';
 import api from '@/services/api';
+import Multiselect from '@suadelabs/vue3-multiselect';
+import '@suadelabs/vue3-multiselect/dist/vue3-multiselect.css';
 import type { ScrumTask } from '@/types/scrum';
 
 interface CaseOption {
     id: number;
     case_number: string;
     client_name: string;
+    label: string;
 }
 
 const props = defineProps<{
@@ -146,7 +167,11 @@ const emit = defineEmits<{
 const store = useScrumStore();
 const { t: _t } = useI18n();
 const loading = ref(false);
-const cases = ref<CaseOption[]>([]);
+const caseOptions = ref<CaseOption[]>([]);
+const selectedCase = ref<CaseOption | null>(null);
+const isLoadingCases = ref(false);
+let caseSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+let caseSearchSeq = 0;
 
 const form = ref({
     title: '',
@@ -163,16 +188,56 @@ const { captureSnapshot, handleClose: guardClose, forceClose } = useModalGuard(
     () => emit('close'),
 );
 
-async function loadCases() {
-    if (cases.value.length > 0) return;
-    try {
-        const res = await api.get('/cases?per_page=200&sort_by=created_at&sort_direction=desc');
-        cases.value = (res.data.data ?? []).map((c: any) => ({
-            id: c.id,
-            case_number: c.case_number ?? `#${c.id}`,
-            client_name: c.client?.full_name ?? c.client?.first_name ?? '—',
-        }));
-    } catch {}
+function toCaseOption(id: number, caseNumber: string | number | null | undefined, clientName?: string | null): CaseOption {
+    const number = String(caseNumber ?? id);
+    const name = clientName?.trim() ?? '';
+    return {
+        id,
+        case_number: number,
+        client_name: name,
+        label: `#${number}${name ? ' — ' + name : ''}`,
+    };
+}
+
+function resetCaseSelection(initial: CaseOption | null) {
+    if (caseSearchDebounce) clearTimeout(caseSearchDebounce);
+    caseSearchSeq++; // invalidate any in-flight search from a previous session
+    isLoadingCases.value = false;
+    selectedCase.value = initial;
+    caseOptions.value = initial ? [initial] : [];
+}
+
+function onCaseSearch(query: string) {
+    if (caseSearchDebounce) clearTimeout(caseSearchDebounce);
+    const term = query.trim();
+    if (term.length < 2) {
+        isLoadingCases.value = false;
+        caseOptions.value = selectedCase.value ? [selectedCase.value] : [];
+        return;
+    }
+    isLoadingCases.value = true;
+    const requestId = ++caseSearchSeq;
+    caseSearchDebounce = setTimeout(async () => {
+        try {
+            const res = await api.get('/cases', {
+                params: { search: term, per_page: 20, sort_by: 'created_at', sort_direction: 'desc' },
+            });
+            if (requestId !== caseSearchSeq) return; // stale response
+            caseOptions.value = (res.data.data ?? []).map((c: any) => toCaseOption(c.id, c.case_number, c.client?.full_name));
+        } catch {
+            if (requestId === caseSearchSeq) caseOptions.value = [];
+        } finally {
+            if (requestId === caseSearchSeq) isLoadingCases.value = false;
+        }
+    }, 350);
+}
+
+function onCaseSelected(option: CaseOption) {
+    form.value.case_id = option.id;
+}
+
+function onCaseCleared() {
+    form.value.case_id = null;
 }
 
 const parsedTags = computed(() => {
@@ -187,7 +252,7 @@ watch(
     async (val) => {
         if (val) {
             store.fetchAssignees();
-            loadCases();
+            resetCaseSelection(null);
             if (props.task) {
                 // Load full task detail to get complete description
                 let fullTask = props.task;
@@ -204,6 +269,7 @@ watch(
                     case_id: fullTask.case?.id ?? null,
                 };
                 tagsInput.value = (fullTask.tags ?? []).join(', ');
+                resetCaseSelection(fullTask.case ? toCaseOption(fullTask.case.id, fullTask.case.case_number, fullTask.case.client_name) : null);
             } else {
                 form.value = { title: '', description: '', category: '', due_date: '', assigned_to_id: null, case_id: null };
                 tagsInput.value = '';
@@ -212,6 +278,10 @@ watch(
         }
     }
 );
+
+onBeforeUnmount(() => {
+    if (caseSearchDebounce) clearTimeout(caseSearchDebounce);
+});
 
 function formatDate(iso: string): string {
     return new Date(iso).toLocaleDateString();

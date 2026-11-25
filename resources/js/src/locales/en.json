@@ -1229,6 +1229,8 @@
     "scrum_task_due_date": "Due Date",
     "scrum_task_assigned_to": "Assigned To",
     "scrum_task_case": "Related Case",
+    "scrum_task_case_search": "Search by case # or principal applicant name...",
+    "scrum_task_case_no_results": "No cases found",
     "scrum_task_created_at": "Created",
     "scrum_filter_all": "All",
     "scrum_filter_mine": "Mine",

@@ -484,7 +484,10 @@ class ImmigrationCase extends Model
             $q->where('case_number', 'like', "%{$search}%")
                 ->orWhere('description', 'like', "%{$search}%")
                 ->orWhereHas('client', function ($clientQuery) use ($search) {
-                    $clientQuery->where('first_name', 'like', "%{$search}%")
+                    // display_name (generated column) covers "first last" for persons
+                    // and trade/company name for companies (G23).
+                    $clientQuery->where('display_name', 'like', "%{$search}%")
+                        ->orWhere('first_name', 'like', "%{$search}%")
                         ->orWhere('last_name', 'like', "%{$search}%");
                 });
         });

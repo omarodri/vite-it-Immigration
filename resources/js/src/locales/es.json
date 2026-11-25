@@ -1348,6 +1348,8 @@
     "scrum_task_due_date": "Fecha Limite",
     "scrum_task_assigned_to": "Asignado a",
     "scrum_task_case": "Expediente Relacionado",
+    "scrum_task_case_search": "Buscar por N° de expediente o nombre del aplicante principal...",
+    "scrum_task_case_no_results": "No se encontraron expedientes",
     "scrum_task_created_at": "Creado",
     "scrum_filter_all": "Todos",
     "scrum_filter_mine": "Yo",

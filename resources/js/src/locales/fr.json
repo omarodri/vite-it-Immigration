@@ -848,6 +848,8 @@
     "scrum_task_due_date": "Date limite",
     "scrum_task_assigned_to": "Assigne a",
     "scrum_task_case": "Dossier lie",
+    "scrum_task_case_search": "Rechercher par N° de dossier ou nom du demandeur principal...",
+    "scrum_task_case_no_results": "Aucun dossier trouvé",
     "scrum_task_created_at": "Cree",
     "scrum_filter_all": "Tous",
     "scrum_filter_mine": "Les miens",

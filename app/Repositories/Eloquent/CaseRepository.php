@@ -25,7 +25,7 @@ class CaseRepository implements CaseRepositoryInterface
     public function paginate(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
         $query = ImmigrationCase::with([
-            'client:id,tenant_id,first_name,last_name,email,phone',
+            'client:id,tenant_id,type,first_name,last_name,company_name,trade_name,email,phone',
             'caseType:id,name,code,category',
             'assignedTo:id,name,email',
             'importantDates',
