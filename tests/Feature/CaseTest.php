@@ -195,6 +195,81 @@ class CaseTest extends TestCase
             ->assertJsonPath('data.0.case_number', '2026-ASYLUM-00001');
     }
 
+    public function test_can_search_cases_by_client_full_name(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'first_name' => 'Camilo',
+            'last_name' => 'Zuluaga',
+        ]);
+        $case = ImmigrationCase::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'client_id' => $client->id,
+            'case_type_id' => $this->caseType->id,
+        ]);
+        ImmigrationCase::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'client_id' => $this->client->id,
+            'case_type_id' => $this->caseType->id,
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->getJson('/api/cases?search='.urlencode('Camilo Zulu'))
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $case->id);
+    }
+
+    public function test_can_search_cases_by_company_name_and_returns_company_full_name(): void
+    {
+        $company = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'type' => Client::TYPE_COMPANY,
+            'first_name' => null,
+            'last_name' => null,
+            'company_name' => 'Constructora Andina SAS',
+            'trade_name' => null,
+        ]);
+        $case = ImmigrationCase::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'client_id' => $company->id,
+            'case_type_id' => $this->caseType->id,
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->getJson('/api/cases?search=Andina')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $case->id)
+            ->assertJsonPath('data.0.client.full_name', 'Constructora Andina SAS');
+    }
+
+    public function test_search_does_not_return_other_tenant_cases(): void
+    {
+        $foreignClient = Client::factory()->create([
+            'tenant_id' => $this->otherTenant->id,
+            'first_name' => 'Camilo',
+            'last_name' => 'Zuluaga',
+        ]);
+        ImmigrationCase::factory()->create([
+            'tenant_id' => $this->otherTenant->id,
+            'client_id' => $foreignClient->id,
+            'case_type_id' => $this->caseType->id,
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->getJson('/api/cases?search='.urlencode('Camilo Zulu'))
+            ->assertStatus(200)
+            ->assertJsonCount(0, 'data');
+    }
+
+    public function test_search_requires_cases_view_permission(): void
+    {
+        $this->actingAs($this->regularUser, 'sanctum')
+            ->getJson('/api/cases?search=Camilo')
+            ->assertStatus(403);
+    }
+
     public function test_unauthorized_user_cannot_list_cases(): void
     {
         $response = $this->actingAs($this->regularUser, 'sanctum')
