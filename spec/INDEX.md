@@ -119,6 +119,7 @@
 | 32 | 32_quick_event_from_important_dates | Quick Event desde Fechas | CAL | DONE | 12,22,57 |
 | 45 | 45_sincronizacion_calendarios_externos | Sync Calendarios Externos (base — ver 62) | CAL | PART | 22,24,62 |
 | 62 | 62_sincronizacion_calendarios_externos | Sync Calendarios — Completar Gaps | CAL | DONE | 22,24,45 |
+| 73 | 73_validacion_sync_calendario_microsoft | Validación Sync Microsoft (hallazgos + plan de pruebas) | CAL | PEND | 45,62 |
 
 ---
 
