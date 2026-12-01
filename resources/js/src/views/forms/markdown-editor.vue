@@ -36,7 +36,7 @@
                         </a>
                     </div>
                     <div class="markdown-editor mb-5 rtl:text-right prose dark:prose-invert">
-                        <vue-easymde v-model="content1" ref="editor1" :highlight="true" :configs="{ spellChecker: false }" />
+                        <vue-easymde v-model="content1" ref="editor1" :highlight="true" :configs="{ spellChecker: false, autoDownloadFontAwesome: false }" />
                     </div>
                     <template v-if="codeArr.includes('code1')">
                         <highlight>
@@ -91,7 +91,7 @@
                             v-model="content2"
                             ref="editor2"
                             :highlight="true"
-                            :configs="{ spellChecker: false, autosave: { enabled: true, delay: 1000, uniqueId: 'mde-autosave-demo' } }"
+                            :configs="{ spellChecker: false, autoDownloadFontAwesome: false, autosave: { enabled: true, delay: 1000, uniqueId: 'mde-autosave-demo' } }"
                         />
                     </div>
                     <template v-if="codeArr.includes('code2')">

@@ -75,6 +75,7 @@
 | 39 | 39_companion_form_unificacion_componente | Form Companions Unificado | CLNT | DONE | 10 |
 | 64 | 64_clientes_empresa_patrocinador_beneficiario | Empresa: Patrocinador + Beneficiario + Familia | CLNT/CASES | PART | 07,08,09,56,58,59 |
 | 69 | 69_companions_jerarquicos_empresa | Companions Jerárquicos para Empresa | CLNT/CASES | DONE | 64,58,10,09,08,56 |
+| 74 | 74_clientes_telefono_notas_email | Teléfono y email opcionales + normalización email + iconos editor Notas + bug email duplicado al editar | CLNT/UX | DONE | 64,31 |
 
 ---
 

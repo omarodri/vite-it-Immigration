@@ -287,9 +287,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                         <!-- Email -->
                         <div>
-                            <label for="email" class="mb-2 block">{{ $t('clients.email') }}
-                                <span class="text-danger">*</span>
-                            </label>
+                            <label for="email" class="mb-2 block">{{ $t('clients.email') }}</label>
                             <input
                                 id="email"
                                 v-model="form.email"
@@ -303,16 +301,11 @@
 
                         <!-- Phone -->
                         <div>
-                            <label for="phone" class="mb-2 block">{{ $t('clients.phone') }}
-                                <span class="text-danger">*</span>
-                            </label> 
+                            <label for="phone" class="mb-2 block">{{ $t('clients.phone') }}</label>
                             <PhoneInput
                                 v-model="form.phone"
                                 v-model:country-code="form.phone_country_code"
-                                :error="v$.phone.$error"
-                                required
                             />
-                            <p v-if="v$.phone.$error" class="text-danger mt-1 text-sm">{{ v$.phone.$errors[0]?.$message }}</p>
                         </div>
 
                         <!-- Secondary Phone -->
@@ -693,12 +686,9 @@ const rules = computed(() => {
         last_name: isPerson
             ? { required: helpers.withMessage(() => t('clients.last_name_required'), required) }
             : {},
+        // Spec 74 — email and phone are optional; the email format is only checked when filled in.
         email: {
-            required: helpers.withMessage(() => t('clients.email_required'), required),
             email: helpers.withMessage(() => t('clients.invalid_email'), email),
-        },
-        phone: {
-            required: helpers.withMessage(() => t('clients.phone_required'), required),
         },
     };
 });
@@ -817,6 +807,8 @@ const initEasyMDE = async () => {
         element: el,
         initialValue: form.description || '',
         spellChecker: false,
+        // Spec 74 — FA CDN is blocked by our CSP; icons are CSS glyphs (markdown-editor.css).
+        autoDownloadFontAwesome: false,
         toolbar: ['bold', 'italic', 'strikethrough', '|', 'heading-3', '|', 'quote', '|', 'unordered-list', 'ordered-list', '|', 'horizontal-rule'],
     });
     easyMDE.value.codemirror.on('change', () => {

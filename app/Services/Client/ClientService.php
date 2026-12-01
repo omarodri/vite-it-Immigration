@@ -50,6 +50,13 @@ class ClientService
                 }
             }
 
+            if (array_key_exists('email', $data)) {
+                $data['email'] = Client::normalizeEmail($data['email']);
+            }
+
+            // Spec 74 — no number, no prefix. Set explicitly so the column default ('+1') never applies.
+            $data = $this->clearOrphanPhonePrefixes($data);
+
             // Check for duplicate email
             if (! empty($data['email']) && $this->clientRepository->existsByEmailForTenant($data['email'])) {
                 throw new \InvalidArgumentException('A client with this email already exists');
@@ -82,8 +89,14 @@ class ClientService
             }
             unset($data['type']);
 
+            if (array_key_exists('email', $data)) {
+                $data['email'] = Client::normalizeEmail($data['email']);
+            }
+
+            $data = $this->clearOrphanPhonePrefixes($data, $client);
+
             // Check for duplicate email (excluding current client)
-            if (! empty($data['email']) && $data['email'] !== $client->email) {
+            if (! empty($data['email']) && $data['email'] !== Client::normalizeEmail($client->email)) {
                 if ($this->clientRepository->existsByEmailForTenant($data['email'], $client->id)) {
                     throw new \InvalidArgumentException('A client with this email already exists');
                 }
@@ -106,6 +119,40 @@ class ClientService
 
             return $client->fresh();
         });
+    }
+
+    /**
+     * Spec 74 — a phone prefix without a phone number is meaningless: store NULL.
+     * On create ($client = null) every empty phone clears its prefix. On update the
+     * resulting phone is the payload value when present, otherwise the stored one;
+     * the prefix is cleared only when the payload touches the phone or its prefix,
+     * so an unrelated update never rewrites contact data.
+     */
+    private function clearOrphanPhonePrefixes(array $data, ?Client $client = null): array
+    {
+        $pairs = [
+            'phone'           => 'phone_country_code',
+            'secondary_phone' => 'secondary_phone_country_code',
+        ];
+
+        foreach ($pairs as $phoneField => $prefixField) {
+            $touched = $client === null
+                || array_key_exists($phoneField, $data)
+                || array_key_exists($prefixField, $data);
+
+            $resultingPhone = array_key_exists($phoneField, $data)
+                ? $data[$phoneField]
+                : $client?->{$phoneField};
+
+            if ($touched && blank($resultingPhone)) {
+                if ($client === null || array_key_exists($phoneField, $data)) {
+                    $data[$phoneField] = null;
+                }
+                $data[$prefixField] = null;
+            }
+        }
+
+        return $data;
     }
 
     public function deleteClient(Client $client): array

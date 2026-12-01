@@ -25,7 +25,7 @@
         "apexcharts": "^4.0.0",
         "axios": "^1.13.2",
         "dompurify": "^3.3.3",
-        "easymde": "^2.20.0",
+        "easymde": "2.20.0",
         "file-upload-with-preview": "^4.2.0",
         "highlight.js": "^11.11.0",
         "maska": "^3.0.0",

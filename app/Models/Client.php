@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Traits\BelongsToTenant;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -127,6 +128,25 @@ class Client extends Model
     // {
     //     return $this->hasMany(FollowUp::class);
     // }
+
+    /**
+     * Spec 74 — canonical form of a client email: trimmed, lowercase, '' → null.
+     * Shared by the model mutator, the FormRequests and ClientService so every
+     * write path and every uniqueness comparison sees the same value.
+     */
+    public static function normalizeEmail(?string $email): ?string
+    {
+        $email = trim((string) $email);
+
+        return $email === '' ? null : mb_strtolower($email);
+    }
+
+    protected function email(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => self::normalizeEmail($value),
+        );
+    }
 
     /**
      * Get the client's full name, respecting the tenant's name format preference.

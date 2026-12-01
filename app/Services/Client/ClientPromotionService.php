@@ -71,12 +71,7 @@ class ClientPromotionService
         if (empty(trim((string) $companion->last_name))) {
             $reasons[] = 'missing_last_name';
         }
-        if (empty(trim((string) $companion->email))) {
-            $reasons[] = 'missing_email';
-        }
-        if (empty(trim((string) $companion->phone))) {
-            $reasons[] = 'missing_phone';
-        }
+        // Spec 74 — email and phone are optional for clients, so promotion no longer requires them.
 
         if (! $companion->date_of_birth) {
             $reasons[] = 'missing_date_of_birth';
@@ -84,13 +79,17 @@ class ClientPromotionService
             $reasons[] = 'underage';
         }
 
-        if (! empty($companion->email)
-            && $this->clientRepository->existsByEmailForTenantWithTrashed($companion->email)) {
+        // Compare in the form the client row would store (Spec 74: normalized email, trimmed phone).
+        $email = Client::normalizeEmail($companion->email);
+        $phone = blank($companion->phone) ? null : trim((string) $companion->phone);
+
+        if ($email !== null
+            && $this->clientRepository->existsByEmailForTenantWithTrashed($email)) {
             $reasons[] = 'email_exists_in_clients';
         }
 
-        if (! empty($companion->phone)
-            && $this->clientRepository->existsByPhoneForTenantWithTrashed($companion->phone)) {
+        if ($phone !== null
+            && $this->clientRepository->existsByPhoneForTenantWithTrashed($phone)) {
             $reasons[] = 'phone_exists_in_clients';
         }
 
@@ -112,8 +111,6 @@ class ClientPromotionService
         $missing = [];
         if (empty(trim((string) $companion->first_name))) $missing[] = 'first_name';
         if (empty(trim((string) $companion->last_name)))  $missing[] = 'last_name';
-        if (empty(trim((string) $companion->email)))      $missing[] = 'email';
-        if (empty(trim((string) $companion->phone)))      $missing[] = 'phone';
 
         if (! empty($missing)) {
             throw new CompanionNotEligibleForPromotionException('missing_required_fields', $missing);
@@ -131,19 +128,25 @@ class ClientPromotionService
             throw new ClientPromotionConflictException('already_promoted');
         }
 
-        if (! empty($companion->email)
-            && $this->clientRepository->existsByEmailForTenantWithTrashed($companion->email)) {
+        $email = Client::normalizeEmail($companion->email);
+        $phone = blank($companion->phone) ? null : trim((string) $companion->phone);
+
+        if ($email !== null
+            && $this->clientRepository->existsByEmailForTenantWithTrashed($email)) {
             throw new ClientPromotionConflictException('email_already_exists');
         }
 
-        if (! empty($companion->phone)
-            && $this->clientRepository->existsByPhoneForTenantWithTrashed($companion->phone)) {
+        if ($phone !== null
+            && $this->clientRepository->existsByPhoneForTenantWithTrashed($phone)) {
             throw new ClientPromotionConflictException('phone_already_exists');
         }
     }
 
     private function buildClientData(Companion $companion): array
     {
+        // Spec 74 — phone is optional; no number means no prefix (never the column default '+1').
+        $phone = blank($companion->phone) ? null : trim((string) $companion->phone);
+
         return [
             'tenant_id'                  => $companion->tenant_id,
             // Spec 64 — companions always promote to a persona-type client.
@@ -151,8 +154,10 @@ class ClientPromotionService
             'first_name'                 => $companion->first_name,
             'last_name'                  => $companion->last_name,
             'email'                      => $companion->email,
-            'phone'                      => $companion->phone,
-            'phone_country_code'         => $companion->phone_country_code,
+            'phone'                      => $phone,
+            'phone_country_code'         => $phone === null ? null : $companion->phone_country_code,
+            // Companions have no secondary phone → never leave the column default '+1' orphaned.
+            'secondary_phone_country_code' => null,
             'date_of_birth'              => $companion->date_of_birth,
             'gender'                     => $companion->gender,
             'marital_status'             => $companion->marital_status,

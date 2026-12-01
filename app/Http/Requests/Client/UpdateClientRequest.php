@@ -25,19 +25,12 @@ class UpdateClientRequest extends FormRequest
      */
     public function rules(): array
     {
-        $client = $this->route('client');
-        $type = ($client instanceof Client) ? $client->type : 'person';
-
-        if ($type === 'company') {
-            $rules = (new UpdateCompanyClientRequest())->setContainer(app())->rules();
-        } else {
-            $rules = (new UpdatePersonClientRequest())->setContainer(app())->rules();
-        }
+        $rules = $this->delegate()->rules();
 
         // Block type mutation post-creation. The user may send `type` in the
         // payload, but only the existing value is accepted — anything else
         // becomes a 422.
-        $rules['type'] = ['sometimes', Rule::in([$type])];
+        $rules['type'] = ['sometimes', Rule::in([$this->clientType()])];
 
         return $rules;
     }
@@ -47,13 +40,44 @@ class UpdateClientRequest extends FormRequest
      */
     public function messages(): array
     {
-        $client = $this->route('client');
-        $type = ($client instanceof Client) ? $client->type : 'person';
+        return $this->delegate()->messages();
+    }
 
-        if ($type === 'company') {
-            return (new UpdateCompanyClientRequest())->setContainer(app())->messages();
+    protected function prepareForValidation(): void
+    {
+        // Spec 74 — validate (and enforce uniqueness on) the stored form of the email.
+        // Non-string input (e.g. an array) is left to the 'email' rule → 422, not a TypeError.
+        if ($this->has('email') && (is_string($this->input('email')) || $this->input('email') === null)) {
+            $this->merge(['email' => Client::normalizeEmail($this->input('email'))]);
         }
+    }
 
-        return (new UpdatePersonClientRequest())->setContainer(app())->messages();
+    private function clientType(): string
+    {
+        $client = $this->route('client');
+
+        return ($client instanceof Client) ? $client->type : Client::TYPE_PERSON;
+    }
+
+    /**
+     * Build the type-specific request that owns the rules.
+     *
+     * Spec 74 — the child is a fresh Request instance, so it must inherit this
+     * request's route and user resolvers. Without the route resolver,
+     * `$this->route('client')` returns null inside the child, the unique rules
+     * end up as `->ignore(null)` and the client's own email/phone/tax_id
+     * collide with itself on every update.
+     */
+    private function delegate(): FormRequest
+    {
+        $child = $this->clientType() === Client::TYPE_COMPANY
+            ? new UpdateCompanyClientRequest()
+            : new UpdatePersonClientRequest();
+
+        $child->setContainer(app());
+        $child->setRouteResolver($this->getRouteResolver());
+        $child->setUserResolver($this->getUserResolver());
+
+        return $child;
     }
 }

@@ -232,9 +232,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                         <!-- Email -->
                         <div>
-                            <label for="email" class="mb-2 block">{{ $t('clients.email') }}
-                                <span class="text-danger">*</span>
-                            </label>
+                            <label for="email" class="mb-2 block">{{ $t('clients.email') }}</label>
                             <input
                                 id="email"
                                 v-model="form.email"
@@ -247,16 +245,11 @@
                         </div>
                         <!-- Phone -->
                         <div>
-                            <label for="phone" class="mb-2 block">{{ $t('clients.phone') }}
-                                <span class="text-danger">*</span>
-                            </label>
+                            <label for="phone" class="mb-2 block">{{ $t('clients.phone') }}</label>
                             <PhoneInput
                                 v-model="form.phone"
                                 v-model:country-code="form.phone_country_code"
-                                :error="v$.phone.$error"
-                                required
                             />
-                            <p v-if="v$.phone.$error" class="text-danger mt-1 text-sm">{{ v$.phone.$errors[0]?.$message }}</p>
                         </div>
 
                         <!-- Secondary Phone -->
@@ -583,12 +576,9 @@ const rules = computed(() => {
         last_name: isPerson
             ? { required: helpers.withMessage(() => t('clients.last_name_required'), required) }
             : {},
+        // Spec 74 — email and phone are optional; the email format is only checked when filled in.
         email: {
-            required: helpers.withMessage(() => t('clients.email_required'), required),
             email: helpers.withMessage(() => t('clients.invalid_email'), email),
-        },
-        phone: {
-            required: helpers.withMessage(() => t('clients.phone_required'), required),
         },
     };
 });
@@ -622,13 +612,36 @@ const handleSubmit = async () => {
     errorMessage.value = '';
 
     try {
-        // Only send changed fields and map canada_status_other to other_status_1
+        // Spec 74 — send only the fields the user changed. A field emptied by the
+        // user is sent as null so optional data (phone, email, …) can be cleared.
+        const toNullable = (v: unknown) => (v === '' || v === undefined ? null : v);
         const { canada_status_other, ...rest } = form;
-        const data: Record<string, any> = Object.fromEntries(
-            Object.entries(rest).filter(([_, v]) => v !== '' && v !== null)
-        );
-        if (canada_status_other) {
-            data.other_status_1 = canada_status_other;
+        const data: Record<string, any> = {};
+        // Fields whose update rule is 'sometimes' without 'nullable': never send them empty.
+        const nonNullable = new Set(['first_name', 'last_name', 'company_name', 'tax_id', 'status']);
+        for (const [key, value] of Object.entries(rest)) {
+            const next = toNullable(value);
+            if (next === null && nonNullable.has(key)) continue;
+            if (next !== toNullable(originalForm.value[key])) {
+                data[key] = next;
+            }
+        }
+        if (toNullable(canada_status_other) !== toNullable(originalForm.value.canada_status_other)) {
+            data.other_status_1 = toNullable(canada_status_other);
+        }
+
+        // Spec 74 — a prefix travels with its number: always send it when the number
+        // changes (the selector may show '+1' while the stored prefix is null), and
+        // never send a prefix for an empty number (backend stores null).
+        for (const [phoneKey, prefixKey] of [
+            ['phone', 'phone_country_code'],
+            ['secondary_phone', 'secondary_phone_country_code'],
+        ] as const) {
+            if (!form[phoneKey]) {
+                delete data[prefixKey];
+            } else if (phoneKey in data) {
+                data[prefixKey] = form[prefixKey];
+            }
         }
 
         // Spec 64 — strip fields that don't belong to the client's actual type
@@ -686,6 +699,9 @@ const handleSubmit = async () => {
     }
 };
 
+// Spec 74 — snapshot of the loaded values, used to send only changed fields.
+const originalForm = ref<Record<string, any>>({});
+
 const easyMDE = ref<EasyMDE | null>(null);
 
 const initEasyMDE = () => {
@@ -693,6 +709,8 @@ const initEasyMDE = () => {
         element: document.getElementById('description') as HTMLElement,
         initialValue: form.description,
         spellChecker: false,
+        // Spec 74 — FA CDN is blocked by our CSP; icons are CSS glyphs (markdown-editor.css).
+        autoDownloadFontAwesome: false,
         toolbar: ["bold", "italic", "strikethrough", "|", "heading-3", "|", "quote", "|", "unordered-list", "ordered-list", "|", "horizontal-rule"],
     });
     easyMDE.value.codemirror.on('change', () => {
@@ -717,6 +735,7 @@ const loadClient = async () => {
             form.phone_country_code = (client as any).phone_country_code || '+1';
             form.secondary_phone_country_code = (client as any).secondary_phone_country_code || '+1';
             form.canada_status_other = (client as any).other_status_1 || '';
+            originalForm.value = { ...form };
         }
         legalDocs.value = docs;
         originalDocIds.value = docs.filter(d => d.id).map(d => d.id as number);

@@ -1,23 +1,33 @@
 /* =========================================================
    EasyMDE — Estilos del proyecto (sin dependencia de Font Awesome)
 
-   EasyMDE genera: <button class="fa fa-bold no-disable">
-   Font Awesome inyecta íconos via ::before con una fuente especial.
-   Sin la fuente, ::before muestra caracteres erróneos.
+   DOM que genera EasyMDE 2.x (verificado con easymde@2.20.0):
+       <button class="bold" type="button"><i class="fa fa-bold"></i></button>
+       <button class="heading-3 header-3"><i class="fa fa-header fa-heading"></i></button>
+   Las clases fa-* van en el <i> hijo, NO en el <button> (eso era SimpleMDE / 1.x).
 
-   Solución: resetear la fuente y reemplazar ::before con texto legible
-   en todos los botones de la toolbar.
+   Font Awesome no se carga: la CSP (SecurityHeaders) bloquea el CDN y las
+   instancias usan autoDownloadFontAwesome: false. Los iconos se pintan como
+   glifos de texto vía <i>::before (Spec 74).
    ========================================================= */
 
-/* --- Reset base de Font Awesome en la toolbar ---------------------------- */
+/* --- Reset de fuente en botones e iconos --------------------------------- */
 .markdown-editor .editor-toolbar button,
-.markdown-editor .editor-toolbar button::before {
+.markdown-editor .editor-toolbar button i,
+.markdown-editor .editor-toolbar button i::before {
     font-family: 'Nunito', sans-serif !important;
     speak: never;
     font-style: normal;
     font-variant: normal;
     text-rendering: auto;
     -webkit-font-smoothing: antialiased;
+}
+
+.markdown-editor .editor-toolbar button i {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
 }
 
 /* --- Toolbar container --------------------------------------------------- */
@@ -68,33 +78,34 @@
     vertical-align: middle;
 }
 
-/* --- Íconos de toolbar via ::before (sobrescriben Font Awesome) ---------- */
-/* EasyMDE genera class="fa fa-bold" → selector: .fa-bold                  */
-
-.markdown-editor .editor-toolbar button.fa-bold::before          { content: 'B'; font-weight: 700; }
-.markdown-editor .editor-toolbar button.fa-italic::before        { content: 'I'; font-style: italic; font-weight: 600; }
-.markdown-editor .editor-toolbar button.fa-strikethrough::before { content: 'S\0336'; }
-.markdown-editor .editor-toolbar button.fa-header::before,
-.markdown-editor .editor-toolbar button.fa-heading::before       { content: 'H'; font-weight: 700; }
-/* Subíndice para heading-1/2/3 — EasyMDE añade .header-1 .header-2 .header-3 */
-.markdown-editor .editor-toolbar button.header-1::before         { content: 'H\B9'; font-weight: 700; font-size: 11px; }
-.markdown-editor .editor-toolbar button.header-2::before         { content: 'H\B2'; font-weight: 700; font-size: 11px; }
-.markdown-editor .editor-toolbar button.header-3::before         { content: 'H\B3'; font-weight: 700; font-size: 11px; }
-.markdown-editor .editor-toolbar button.fa-quote-left::before    { content: '\201C'; font-size: 15px; line-height: 1; }
-.markdown-editor .editor-toolbar button.fa-list-ul::before       { content: '\2261'; font-size: 14px; line-height: 1; }
-.markdown-editor .editor-toolbar button.fa-list-ol::before       { content: '1.'; font-size: 10px; font-weight: 600; }
-.markdown-editor .editor-toolbar button.fa-minus::before         { content: '\2014'; font-size: 14px; }
-.markdown-editor .editor-toolbar button.fa-code::before          { content: '</>'; font-family: monospace !important; font-size: 9px; }
-.markdown-editor .editor-toolbar button.fa-link::before          { content: '\1F517'; font-size: 12px; }
-.markdown-editor .editor-toolbar button.fa-picture-o::before,
-.markdown-editor .editor-toolbar button.fa-image::before         { content: '\1F5BC'; font-size: 12px; }
-.markdown-editor .editor-toolbar button.fa-eye::before           { content: '\25CE'; font-size: 13px; }
-.markdown-editor .editor-toolbar button.fa-columns::before       { content: '\229E'; font-size: 13px; }
-.markdown-editor .editor-toolbar button.fa-arrows-alt::before    { content: '\26F6'; font-size: 12px; }
-.markdown-editor .editor-toolbar button.fa-question-circle::before { content: '?'; font-weight: 700; }
-.markdown-editor .editor-toolbar button.fa-undo::before          { content: '\21A9'; font-size: 13px; }
-.markdown-editor .editor-toolbar button.fa-redo::before          { content: '\21AA'; font-size: 13px; }
-.markdown-editor .editor-toolbar button.fa-eraser::before        { content: '\2715'; font-size: 11px; }
+/* --- Íconos de toolbar: glifos de texto en <i class="fa fa-*">::before ---- */
+.markdown-editor .editor-toolbar button i.fa-bold::before          { content: 'B'; font-weight: 700; }
+.markdown-editor .editor-toolbar button i.fa-italic::before        { content: 'I'; font-style: italic; font-weight: 600; }
+.markdown-editor .editor-toolbar button i.fa-strikethrough::before { content: 'S\0336'; }
+.markdown-editor .editor-toolbar button i.fa-header::before,
+.markdown-editor .editor-toolbar button i.fa-heading::before       { content: 'H'; font-weight: 700; }
+/* heading-1/2/3: EasyMDE pone .header-N en el <button> y fa-header/fa-heading en el <i> */
+.markdown-editor .editor-toolbar button.header-1 i.fa-heading::before { content: 'H\B9'; font-weight: 700; font-size: 11px; }
+.markdown-editor .editor-toolbar button.header-2 i.fa-heading::before { content: 'H\B2'; font-weight: 700; font-size: 11px; }
+.markdown-editor .editor-toolbar button.header-3 i.fa-heading::before { content: 'H\B3'; font-weight: 700; font-size: 11px; }
+.markdown-editor .editor-toolbar button i.fa-quote-left::before    { content: '\201C'; font-size: 15px; }
+.markdown-editor .editor-toolbar button i.fa-list-ul::before       { content: '\2261'; font-size: 14px; }
+.markdown-editor .editor-toolbar button i.fa-list-ol::before       { content: '1.'; font-size: 10px; font-weight: 600; }
+.markdown-editor .editor-toolbar button i.fa-minus::before         { content: '\2014'; font-size: 14px; }
+.markdown-editor .editor-toolbar button i.fa-code::before          { content: '</>'; font-family: monospace !important; font-size: 9px; }
+.markdown-editor .editor-toolbar button i.fa-link::before          { content: '\1F517'; font-size: 12px; }
+.markdown-editor .editor-toolbar button i.fa-picture-o::before,
+.markdown-editor .editor-toolbar button i.fa-image::before         { content: '\1F5BC'; font-size: 12px; }
+.markdown-editor .editor-toolbar button i.fa-eye::before           { content: '\25CE'; font-size: 13px; }
+.markdown-editor .editor-toolbar button i.fa-columns::before       { content: '\229E'; font-size: 13px; }
+.markdown-editor .editor-toolbar button i.fa-arrows-alt::before    { content: '\26F6'; font-size: 12px; }
+.markdown-editor .editor-toolbar button i.fa-question-circle::before { content: '?'; font-weight: 700; }
+.markdown-editor .editor-toolbar button i.fa-undo::before          { content: '\21A9'; font-size: 13px; }
+.markdown-editor .editor-toolbar button i.fa-redo::before          { content: '\21AA'; font-size: 13px; }
+.markdown-editor .editor-toolbar button i.fa-eraser::before        { content: '\2715'; font-size: 11px; }
+.markdown-editor .editor-toolbar button i.fa-table::before         { content: '\229E'; font-size: 13px; }
+.markdown-editor .editor-toolbar button i.fa-check-square-o::before,
+.markdown-editor .editor-toolbar button i.fa-check-square::before  { content: '\2611'; font-size: 13px; }
 
 /* --- CodeMirror editor area --------------------------------------------- */
 .markdown-editor .EasyMDEContainer .CodeMirror {

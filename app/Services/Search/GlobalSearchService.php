@@ -46,7 +46,7 @@ class GlobalSearchService
                 id: $c->id,
                 type: 'client',
                 label: (string) ($c->display_name ?? $c->full_name),
-                description: "{$c->email} · {$c->status}",
+                description: implode(' · ', array_filter([$c->email, $c->status])),
                 route: "/clients/{$c->id}",
             ))->map(fn (SearchResultDTO $dto) => $dto->toArray())->values()->all();
 

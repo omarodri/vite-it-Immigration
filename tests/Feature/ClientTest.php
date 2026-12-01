@@ -435,6 +435,362 @@ class ClientTest extends TestCase
         $response->assertStatus(200);
     }
 
+    // ==================== Spec 74 — Update uniqueness (self-ignore) ====================
+
+    private function makeCompanyClient(array $overrides = []): Client
+    {
+        return Client::factory()->create(array_merge([
+            'tenant_id'    => $this->tenant->id,
+            'type'         => Client::TYPE_COMPANY,
+            'first_name'   => null,
+            'last_name'    => null,
+            'company_name' => 'Acme Corp',
+            'tax_id'       => 'TAX-'.fake()->unique()->numerify('######'),
+        ], $overrides));
+    }
+
+    public function test_can_update_client_keeping_same_email_with_different_case(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'email'     => 'unchanged@example.com',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", [
+                'email' => 'Unchanged@Example.com',
+            ])
+            ->assertStatus(200);
+    }
+
+    public function test_cannot_update_client_with_other_clients_email_in_different_case_and_spaces(): void
+    {
+        Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'email'     => 'other@example.com',
+        ]);
+        $client = Client::factory()->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", [
+                'email' => '  OTHER@Example.com ',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+    }
+
+    public function test_can_update_client_to_new_free_email(): void
+    {
+        $client = Client::factory()->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['email' => 'brand.new@example.com'])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('clients', ['id' => $client->id, 'email' => 'brand.new@example.com']);
+    }
+
+    public function test_can_update_client_with_email_of_trashed_client(): void
+    {
+        $trashed = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'email'     => 'trashed@example.com',
+        ]);
+        $trashed->delete();
+        $client = Client::factory()->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['email' => 'trashed@example.com'])
+            ->assertStatus(200);
+    }
+
+    public function test_can_update_client_with_email_of_client_in_other_tenant(): void
+    {
+        $otherTenant = Tenant::factory()->create();
+        Client::factory()->create([
+            'tenant_id' => $otherTenant->id,
+            'email'     => 'shared@example.com',
+        ]);
+        $client = Client::factory()->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['email' => 'shared@example.com'])
+            ->assertStatus(200);
+    }
+
+    public function test_can_update_person_client_keeping_same_phone(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'phone'     => '5145550101',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", [
+                'first_name' => 'Updated',
+                'email'      => $client->email,
+                'phone'      => '5145550101',
+            ])
+            ->assertStatus(200);
+    }
+
+    public function test_cannot_update_client_with_other_clients_phone(): void
+    {
+        Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'phone'     => '5145550199',
+        ]);
+        $client = Client::factory()->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['phone' => '5145550199'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('phone');
+    }
+
+    public function test_can_update_company_client_keeping_same_email_phone_and_tax_id(): void
+    {
+        $client = $this->makeCompanyClient([
+            'email'  => 'company@example.com',
+            'phone'  => '5145550202',
+            'tax_id' => 'TAX-123456',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", [
+                'company_name' => 'Acme Renamed',
+                'tax_id'       => 'TAX-123456',
+                'email'        => 'company@example.com',
+                'phone'        => '5145550202',
+            ])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('clients', ['id' => $client->id, 'company_name' => 'Acme Renamed']);
+    }
+
+    public function test_cannot_update_company_client_with_other_companys_tax_id(): void
+    {
+        $this->makeCompanyClient(['tax_id' => 'TAX-999999']);
+        $client = $this->makeCompanyClient();
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['tax_id' => 'TAX-999999'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('tax_id');
+    }
+
+    // ==================== Spec 74 — Email normalization ====================
+
+    public function test_create_client_normalizes_email(): void
+    {
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', [
+                'first_name' => 'Juan',
+                'last_name'  => 'Perez',
+                'email'      => '  Juan.Perez@Gmail.COM ',
+            ])
+            ->assertStatus(201);
+
+        $this->assertDatabaseHas('clients', ['tenant_id' => $this->tenant->id, 'email' => 'juan.perez@gmail.com']);
+        $this->assertSame('juan.perez@gmail.com', Client::where('first_name', 'Juan')->value('email'));
+    }
+
+    public function test_update_client_normalizes_email_case_change_and_returns_it(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'email'     => 'ana@example.com',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['email' => 'ANA@Example.com'])
+            ->assertStatus(200)
+            ->assertJsonPath('client.email', 'ana@example.com');
+
+        $this->assertSame('ana@example.com', $client->fresh()->email);
+    }
+
+    public function test_cannot_create_client_with_other_clients_email_in_different_case(): void
+    {
+        Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'email'     => 'taken@example.com',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', [
+                'first_name' => 'Jane',
+                'last_name'  => 'Doe',
+                'email'      => 'TAKEN@Example.com',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+    }
+
+    public function test_model_normalizes_email_outside_http(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'email'     => '',
+        ]);
+        $this->assertNull($client->fresh()->email);
+
+        $client->update(['email' => ' Mixed@Case.COM ']);
+        $this->assertSame('mixed@case.com', $client->fresh()->email);
+    }
+
+    // ==================== Spec 74 — Optional phone & email ====================
+
+    public function test_can_create_person_without_phone_and_email(): void
+    {
+        $response = $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', [
+                'first_name'         => 'Sin',
+                'last_name'          => 'Contacto',
+                'email'              => '',
+                'phone'              => '',
+                'phone_country_code' => '+1',
+            ])
+            ->assertStatus(201);
+
+        $this->assertDatabaseHas('clients', [
+            'id'                           => $response->json('client.id'),
+            'email'                        => null,
+            'phone'                        => null,
+            'phone_country_code'           => null,
+            'secondary_phone_country_code' => null,
+        ]);
+    }
+
+    public function test_can_create_company_without_phone_and_email(): void
+    {
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', [
+                'type'         => 'company',
+                'company_name' => 'NoContact Inc',
+                'tax_id'       => 'TAX-NOCONTACT',
+            ])
+            ->assertStatus(201);
+
+        $this->assertDatabaseHas('clients', [
+            'company_name'       => 'NoContact Inc',
+            'email'              => null,
+            'phone'              => null,
+            'phone_country_code' => null,
+        ]);
+    }
+
+    public function test_can_create_two_clients_without_phone_and_email_in_same_tenant(): void
+    {
+        foreach (['Uno', 'Dos'] as $name) {
+            $this->actingAs($this->adminUser, 'sanctum')
+                ->postJson('/api/clients', ['first_name' => $name, 'last_name' => 'Vacio'])
+                ->assertStatus(201);
+        }
+
+        $this->assertSame(2, Client::where('last_name', 'Vacio')->whereNull('phone')->whereNull('email')->count());
+    }
+
+    public function test_create_client_with_phone_keeps_prefix(): void
+    {
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', [
+                'first_name'         => 'Con',
+                'last_name'          => 'Telefono',
+                'phone'              => '5145550505',
+                'phone_country_code' => '+33',
+            ])
+            ->assertStatus(201);
+
+        $this->assertDatabaseHas('clients', ['phone' => '5145550505', 'phone_country_code' => '+33']);
+    }
+
+    public function test_can_clear_existing_phone_and_email_on_update(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id'                    => $this->tenant->id,
+            'email'                        => 'clear.me@example.com',
+            'phone'                        => '5145550606',
+            'phone_country_code'           => '+1',
+            'secondary_phone'              => '5145550607',
+            'secondary_phone_country_code' => '+1',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", [
+                'email'           => null,
+                'phone'           => null,
+                'secondary_phone' => '',
+            ])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('clients', [
+            'id'                           => $client->id,
+            'email'                        => null,
+            'phone'                        => null,
+            'phone_country_code'           => null,
+            'secondary_phone'              => null,
+            'secondary_phone_country_code' => null,
+        ]);
+    }
+
+    public function test_update_without_phone_in_payload_keeps_phone_and_prefix(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id'          => $this->tenant->id,
+            'phone'              => '5145550707',
+            'phone_country_code' => '+44',
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['first_name' => 'Solo Nombre'])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('clients', [
+            'id'                 => $client->id,
+            'phone'              => '5145550707',
+            'phone_country_code' => '+44',
+        ]);
+    }
+
+    public function test_prefix_only_update_on_client_without_phone_stays_null(): void
+    {
+        $client = Client::factory()->create([
+            'tenant_id'          => $this->tenant->id,
+            'phone'              => null,
+            'phone_country_code' => null,
+        ]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['phone_country_code' => '+33'])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('clients', ['id' => $client->id, 'phone_country_code' => null]);
+    }
+
+    public function test_non_string_email_returns_422_not_500(): void
+    {
+        $client = Client::factory()->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->putJson("/api/clients/{$client->id}", ['email' => ['x@example.com']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', ['first_name' => 'A', 'last_name' => 'B', 'email' => ['x@example.com']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+    }
+
+    public function test_cannot_create_client_with_invalid_email_format(): void
+    {
+        $this->actingAs($this->adminUser, 'sanctum')
+            ->postJson('/api/clients', ['first_name' => 'Mal', 'last_name' => 'Email', 'email' => 'abc@'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+    }
+
     // ==================== Tenant Isolation ====================
 
     public function test_client_auto_assigned_to_user_tenant(): void

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Models\Client;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -24,13 +25,7 @@ class StoreClientRequest extends FormRequest
      */
     public function rules(): array
     {
-        $type = $this->input('type', 'person');
-
-        if ($type === 'company') {
-            return (new StoreCompanyClientRequest())->setContainer(app())->rules();
-        }
-
-        return (new StorePersonClientRequest())->setContainer(app())->rules();
+        return $this->delegate()->rules();
     }
 
     /**
@@ -38,13 +33,24 @@ class StoreClientRequest extends FormRequest
      */
     public function messages(): array
     {
-        $type = $this->input('type', 'person');
+        return $this->delegate()->messages();
+    }
 
-        if ($type === 'company') {
-            return (new StoreCompanyClientRequest())->setContainer(app())->messages();
-        }
+    /**
+     * Build the type-specific request that owns the rules. It inherits this
+     * request's route and user resolvers (Spec 74 — see CLAUDE.md G28).
+     */
+    private function delegate(): FormRequest
+    {
+        $child = $this->input('type', Client::TYPE_PERSON) === Client::TYPE_COMPANY
+            ? new StoreCompanyClientRequest()
+            : new StorePersonClientRequest();
 
-        return (new StorePersonClientRequest())->setContainer(app())->messages();
+        $child->setContainer(app());
+        $child->setRouteResolver($this->getRouteResolver());
+        $child->setUserResolver($this->getUserResolver());
+
+        return $child;
     }
 
     protected function prepareForValidation(): void
@@ -56,6 +62,12 @@ class StoreClientRequest extends FormRequest
 
         if (! $this->has('status')) {
             $this->merge(['status' => 'prospect']);
+        }
+
+        // Spec 74 — validate (and enforce uniqueness on) the stored form of the email.
+        // Non-string input (e.g. an array) is left to the 'email' rule → 422, not a TypeError.
+        if ($this->has('email') && (is_string($this->input('email')) || $this->input('email') === null)) {
+            $this->merge(['email' => Client::normalizeEmail($this->input('email'))]);
         }
     }
 }

@@ -952,8 +952,7 @@ const computeLocalEligibility = (c: Companion): EligibilityResult => {
     const reasons: string[] = [];
     if (!c.first_name?.trim())  reasons.push('missing_first_name');
     if (!c.last_name?.trim())   reasons.push('missing_last_name');
-    if (!c.email?.trim())       reasons.push('missing_email');
-    if (!c.phone?.trim())       reasons.push('missing_phone');
+    // Spec 74 — email and phone are optional for clients; not required to promote.
     if (!c.date_of_birth) {
         reasons.push('missing_date_of_birth');
     } else if ((c.age ?? 0) < 18) {
