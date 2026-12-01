@@ -1350,6 +1350,7 @@
     "scrum_task_case": "Expediente Relacionado",
     "scrum_task_case_search": "Buscar por N° de expediente o nombre del aplicante principal...",
     "scrum_task_case_no_results": "No se encontraron expedientes",
+    "scrum_open_case": "Abrir expediente",
     "scrum_task_created_at": "Creado",
     "scrum_filter_all": "Todos",
     "scrum_filter_mine": "Yo",

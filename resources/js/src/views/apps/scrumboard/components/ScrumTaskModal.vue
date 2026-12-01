@@ -220,7 +220,7 @@ function onCaseSearch(query: string) {
     caseSearchDebounce = setTimeout(async () => {
         try {
             const res = await api.get('/cases', {
-                params: { search: term, per_page: 20, sort_by: 'created_at', sort_direction: 'desc' },
+                params: { search: term, status: 'active', per_page: 20, sort_by: 'client_last_name', sort_direction: 'asc' },
             });
             if (requestId !== caseSearchSeq) return; // stale response
             caseOptions.value = (res.data.data ?? []).map((c: any) => toCaseOption(c.id, c.case_number, c.client?.full_name));

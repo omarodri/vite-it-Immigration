@@ -244,6 +244,38 @@ class CaseTest extends TestCase
             ->assertJsonPath('data.0.client.full_name', 'Constructora Andina SAS');
     }
 
+    public function test_active_cases_can_be_sorted_by_client_last_name(): void
+    {
+        $make = function (array $clientAttrs, string $status = ImmigrationCase::STATUS_ACTIVE) {
+            $client = Client::factory()->create(array_merge(['tenant_id' => $this->tenant->id], $clientAttrs));
+
+            return ImmigrationCase::factory()->create([
+                'tenant_id' => $this->tenant->id,
+                'client_id' => $client->id,
+                'case_type_id' => $this->caseType->id,
+                'status' => $status,
+            ]);
+        };
+
+        $zapata = $make(['first_name' => 'Ana', 'last_name' => 'Zapata']);
+        $alvarezLuis = $make(['first_name' => 'Luis', 'last_name' => 'Alvarez']);
+        $alvarezAna = $make(['first_name' => 'Ana', 'last_name' => 'Alvarez']);
+        $company = $make([
+            'type' => Client::TYPE_COMPANY,
+            'first_name' => null,
+            'last_name' => null,
+            'company_name' => 'Mercado Central SAS',
+        ]);
+        $make(['first_name' => 'Ana', 'last_name' => 'Aaron'], ImmigrationCase::STATUS_CLOSED);
+
+        $ids = $this->actingAs($this->adminUser, 'sanctum')
+            ->getJson('/api/cases?status=active&sort_by=client_last_name&sort_direction=asc')
+            ->assertStatus(200)
+            ->json('data.*.id');
+
+        $this->assertSame([$alvarezAna->id, $alvarezLuis->id, $company->id, $zapata->id], $ids);
+    }
+
     public function test_search_does_not_return_other_tenant_cases(): void
     {
         $foreignClient = Client::factory()->create([

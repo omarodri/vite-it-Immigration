@@ -71,7 +71,18 @@
             <div class="flex items-center justify-between text-xs pt-1">
                 <div class="flex items-center gap-3">
                     <!-- Case number -->
-                    <span v-if="task.case" class="text-info font-medium"> #{{ task.case.case_number }} </span>
+                    <router-link
+                        v-if="task.case && canViewCases"
+                        :to="{ name: 'cases-show', params: { id: task.case.id } }"
+                        class="text-info font-medium hover:underline"
+                        draggable="false"
+                        :title="$t('scrum_open_case')"
+                        @click.stop
+                        @keydown.enter.stop
+                    >
+                        #{{ task.case.case_number }}
+                    </router-link>
+                    <span v-else-if="task.case" class="text-info font-medium"> #{{ task.case.case_number }} </span>
                 </div>
             </div>
         </div>
@@ -89,6 +100,11 @@ import type { ScrumColumn, ScrumTask } from '@/types/scrum';
 import UserAvatar from '@/components/UserAvatar.vue';
 import ScrumMoveToMenu from './ScrumMoveToMenu.vue';
 import { formatDueDate, isOverdue } from '../scrumUi';
+import { computed } from 'vue';
+import { useAuthStore } from '@/stores/auth';
+
+const authStore = useAuthStore();
+const canViewCases = computed(() => authStore.hasPermission('cases.view'));
 
 defineProps<{
     task: ScrumTask;

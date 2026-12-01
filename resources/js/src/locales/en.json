@@ -1231,6 +1231,7 @@
     "scrum_task_case": "Related Case",
     "scrum_task_case_search": "Search by case # or principal applicant name...",
     "scrum_task_case_no_results": "No cases found",
+    "scrum_open_case": "Open case",
     "scrum_task_created_at": "Created",
     "scrum_filter_all": "All",
     "scrum_filter_mine": "Mine",

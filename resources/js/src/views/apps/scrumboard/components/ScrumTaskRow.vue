@@ -40,7 +40,18 @@
             </span>
         </div>
 
-        <span v-if="task.case" class="hidden md:inline text-info text-xs font-medium shrink-0">#{{ task.case.case_number }}</span>
+        <router-link
+            v-if="task.case && canViewCases"
+            :to="{ name: 'cases-show', params: { id: task.case.id } }"
+            class="hidden md:inline text-info text-xs font-medium shrink-0 hover:underline"
+            draggable="false"
+            :title="$t('scrum_open_case')"
+            @click.stop
+            @keydown.enter.stop
+        >
+            #{{ task.case.case_number }}
+        </router-link>
+        <span v-else-if="task.case" class="hidden md:inline text-info text-xs font-medium shrink-0">#{{ task.case.case_number }}</span>
 
         <span v-if="task.due_date" class="text-xs font-medium flex items-center shrink-0" :class="isOverdue(task.due_date) ? 'text-danger' : 'text-gray-500 dark:text-gray-400'">
             <icon-calendar class="ltr:mr-1 rtl:ml-1 shrink-0 w-4 h-4" />
@@ -79,6 +90,10 @@ import UserAvatar from '@/components/UserAvatar.vue';
 import ScrumMoveToMenu from './ScrumMoveToMenu.vue';
 import { formatDueDate, isOverdue } from '../scrumUi';
 import type { ScrumColumn, ScrumTask } from '@/types/scrum';
+import { useAuthStore } from '@/stores/auth';
+
+const authStore = useAuthStore();
+const canViewCases = computed(() => authStore.hasPermission('cases.view'));
 
 const props = defineProps<{
     task: ScrumTask;

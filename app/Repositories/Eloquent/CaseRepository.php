@@ -7,6 +7,7 @@ use App\Repositories\Contracts\CaseRepositoryInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class CaseRepository implements CaseRepositoryInterface
 {
@@ -102,7 +103,21 @@ class CaseRepository implements CaseRepositoryInterface
             'updated_at',
         ];
 
-        if (in_array($sortBy, $allowedSortColumns)) {
+        if ($sortBy === 'client_last_name') {
+            // Same rule as Client::sort_name: persons by last, first name;
+            // companies by company_name (fallback trade_name). Table is `cases` (G11).
+            $direction = strtolower((string) $sortDirection) === 'desc' ? 'desc' : 'asc';
+            $clientSortKey = fn (string $expression) => DB::table('clients')
+                ->selectRaw($expression)
+                ->whereColumn('clients.id', 'cases.client_id')
+                ->limit(1);
+
+            $query->orderBy($clientSortKey(
+                "CASE WHEN clients.type = 'company' THEN COALESCE(clients.company_name, clients.trade_name, '') ELSE COALESCE(clients.last_name, '') END"
+            ), $direction)
+                ->orderBy($clientSortKey("COALESCE(clients.first_name, '')"), $direction)
+                ->orderBy('cases.id');
+        } elseif (in_array($sortBy, $allowedSortColumns)) {
             $query->orderBy($sortBy, $sortDirection);
         } else {
             $query->orderBy('created_at', 'desc');
