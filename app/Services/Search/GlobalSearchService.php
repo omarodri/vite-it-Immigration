@@ -9,6 +9,7 @@ use App\Models\Client;
 use App\Models\Companion;
 use App\Models\Event;
 use App\Models\ImmigrationCase;
+use App\Models\ScrumTask;
 use App\Models\Todo;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -144,6 +145,64 @@ class GlobalSearchService
         ))->map(fn (SearchResultDTO $dto) => $dto->toArray())->values()->all();
 
         $totals['todos'] = count($results['todos']);
+
+        // Scrumboard tasks (Spec 75) — title or linked case number; a leading '#' is
+        // ignored because cards show the case as "#CODE". One query, no N+1.
+        if ($user->can('scrum.view')) {
+            $term = trim(ltrim($query, '#'));
+
+            // '##' or '#a' pass the controller's min:2 but would match every task.
+            $tasks = mb_strlen($term) < 2 ? collect() : Cache::remember("{$cachePrefix}.scrum_tasks", 30, function () use ($term, $tenantId, $limit) {
+                return ScrumTask::query()
+                    ->where('scrum_tasks.tenant_id', $tenantId)
+                    ->join('scrum_columns', 'scrum_columns.id', '=', 'scrum_tasks.scrum_column_id')
+                    // Joined rows are tenant-constrained too: a cross-tenant FK never leaks a name or case code.
+                    ->leftJoin('users', function ($join) {
+                        $join->on('users.id', '=', 'scrum_tasks.assigned_to_id')
+                             ->on('users.tenant_id', '=', 'scrum_tasks.tenant_id');
+                    })
+                    // G11: the ImmigrationCase table is `cases`; trashed cases neither match nor show.
+                    ->leftJoin('cases', function ($join) {
+                        $join->on('cases.id', '=', 'scrum_tasks.case_id')
+                             ->on('cases.tenant_id', '=', 'scrum_tasks.tenant_id')
+                             ->whereNull('cases.deleted_at');
+                    })
+                    ->where(function ($q) use ($term) {
+                        $q->where('scrum_tasks.title', 'LIKE', "%{$term}%")
+                          ->orWhere('cases.case_number', 'LIKE', "%{$term}%");
+                    })
+                    ->orderBy('scrum_tasks.is_completed')
+                    ->orderByDesc('scrum_tasks.updated_at')
+                    ->orderByDesc('scrum_tasks.id')
+                    ->limit($limit)
+                    ->get([
+                        'scrum_tasks.id',
+                        'scrum_tasks.title',
+                        'scrum_tasks.is_completed',
+                        'scrum_columns.title as column_title',
+                        'users.name as assignee_name',
+                        'cases.case_number',
+                    ]);
+            });
+
+            $results['scrum_tasks'] = $tasks->map(fn ($t) => array_merge(
+                (new SearchResultDTO(
+                    id: $t->id,
+                    type: 'scrum_task',
+                    label: $t->title,
+                    description: implode(' · ', array_filter([
+                        $t->column_title,
+                        $t->assignee_name,
+                        $t->case_number ? "#{$t->case_number}" : null,
+                    ])),
+                    route: "/apps/scrumboard?task={$t->id}",
+                ))->toArray(),
+                // The frontend appends the translated "Completed" label.
+                ['meta' => ['completed' => (bool) $t->is_completed]],
+            ))->values()->all();
+
+            $totals['scrum_tasks'] = count($results['scrum_tasks']);
+        }
 
         // Trash
         if ($user->can('trash.view')) {

@@ -123,3 +123,38 @@ export function useScrumViewInteractions(options: {
 
     return { listsKey, isDraggingTask, openTask, onDragStart, onDragEnd, moveVia };
 }
+
+// ---------------------------------------------------------------------------
+// Spec 75 — open a task from `/apps/scrumboard?task=ID` (global search / direct link)
+// ---------------------------------------------------------------------------
+
+/** `?task=` value → positive integer id, or null for anything else (absent, 'abc', '-1', '1.5', arrays). */
+export function parseTaskQuery(raw: unknown): number | null {
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
+    const id = Number(raw);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export type TaskFromQuery = { status: 'ignored' } | { status: 'not_found' } | { status: 'found'; task: ScrumTask };
+
+/**
+ * Resolves the task to open: the loaded board first, then the API (a task created by someone
+ * else after the board loaded). A failing fetch (404: deleted, other tenant) → not_found.
+ */
+export async function resolveTaskFromQuery(
+    raw: unknown,
+    findTask: (id: number) => ScrumTask | undefined,
+    fetchTask: (id: number) => Promise<ScrumTask>,
+): Promise<TaskFromQuery> {
+    const id = parseTaskQuery(raw);
+    if (id === null) return { status: 'ignored' };
+
+    const loaded = findTask(id);
+    if (loaded) return { status: 'found', task: loaded };
+
+    try {
+        return { status: 'found', task: await fetchTask(id) };
+    } catch {
+        return { status: 'not_found' };
+    }
+}

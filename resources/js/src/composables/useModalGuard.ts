@@ -17,10 +17,11 @@ export function useModalGuard(
         () => JSON.stringify(formGetter()) !== initialSnapshot.value,
     );
 
-    async function handleClose() {
+    /** Resolves true if the modal closed, false if the user chose to keep editing. */
+    async function handleClose(): Promise<boolean> {
         if (!isDirty.value) {
             onClose();
-            return;
+            return true;
         }
 
         const result = await Swal.fire({
@@ -38,7 +39,9 @@ export function useModalGuard(
 
         if (result.isConfirmed) {
             onClose();
+            return true;
         }
+        return false;
     }
 
     function forceClose() {

@@ -42,19 +42,21 @@
 
         <!-- Modals: single instances shared by both views (Spec 71 R4.5 / R10.3) -->
         <ScrumColumnModal :is-open="showColumnModal" :column="editingColumn" @close="showColumnModal = false" @save="saveColumn" />
-        <ScrumTaskModal :is-open="showTaskModal" :task="editingTask" :column-id="taskModalColumnId" @close="showTaskModal = false" @saved="onTaskSaved" />
+        <ScrumTaskModal ref="taskModalRef" :is-open="showTaskModal" :task="editingTask" :column-id="taskModalColumnId" @close="closeTaskModal" @saved="onTaskSaved" />
     </div>
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import Swal from 'sweetalert2';
 import { useI18n } from 'vue-i18n';
 import { useScrumStore } from '@/stores/scrum';
 import { useAuthStore } from '@/stores/auth';
 import { useMeta } from '@/composables/use-meta';
 import { resolveDropPosition, type MoveTaskPayload } from '@/utils/scrumDragPosition';
-import { COMPLETE_GRACE_MS } from './scrumUi';
+import { COMPLETE_GRACE_MS, resolveTaskFromQuery } from './scrumUi';
+import scrumService from '@/services/scrumService';
 import ScrumKanbanView from './components/ScrumKanbanView.vue';
 import ScrumListView from './components/ScrumListView.vue';
 import ScrumViewToggle from './components/ScrumViewToggle.vue';
@@ -67,6 +69,8 @@ import type { ScrumColumn, ScrumTask } from '@/types/scrum';
 useMeta({ title: 'Scrumboard' });
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
 const store = useScrumStore();
 const authStore = useAuthStore();
 
@@ -87,8 +91,17 @@ watch(
     { immediate: true },
 );
 
+// First board load, shared by onMounted and the `?task=` watcher (which runs before mount).
+let boardReady: Promise<void> | null = null;
+function ensureBoardLoaded(): Promise<void> {
+    boardReady ??= store.fetchBoard().then(() => {
+        if (store.error) boardReady = null; // failed load: retry on the next request
+    });
+    return boardReady;
+}
+
 onMounted(() => {
-    store.fetchBoard();
+    ensureBoardLoaded();
     store.fetchAssignees();
 });
 
@@ -118,8 +131,15 @@ const viewProps = computed(() => ({
 }));
 
 const viewHandlers = {
-    'add-task': openTaskModal,
-    'open-task': openEditTask,
+    // Opening from the board itself drops a stale `?task=` (so searching that task again still works).
+    'add-task': (columnId: number) => {
+        clearTaskQuery();
+        openTaskModal(columnId);
+    },
+    'open-task': (task: ScrumTask) => {
+        clearTaskQuery();
+        openEditTask(task);
+    },
     'clone-task': cloneTask,
     'delete-task': confirmDeleteTask,
     'toggle-task': toggleTask,
@@ -147,8 +167,56 @@ function openEditTask(task: ScrumTask) {
     showTaskModal.value = true;
 }
 
+// Spec 75 — `/apps/scrumboard?task=ID` (global search or direct link) opens that task's popup.
+// Works on first load and when already on the board (only the query changes, no remount).
+// Board filters ("@me", hidden completed) are left untouched: the popup opens anyway.
+watch(
+    () => route.query.task,
+    async (raw) => {
+        if (raw === undefined) return;
+        await ensureBoardLoaded();
+        const result = await resolveTaskFromQuery(raw, store.findTask, async (id) => (await scrumService.getTask(id)).data);
+        if (route.query.task !== raw) return; // query changed while resolving
+        if (result.status === 'found') {
+            if (showTaskModal.value) {
+                if (editingTask.value?.id === result.task.id) return; // already open
+                // The modal loads its data on open: close it (through the unsaved-changes guard) and reopen.
+                switchingTask = true;
+                const closed = (await taskModalRef.value?.requestClose()) ?? true;
+                switchingTask = false;
+                if (!closed) {
+                    clearTaskQuery(); // user kept editing the current task
+                    return;
+                }
+                await nextTick();
+            }
+            openEditTask(result.task);
+            return;
+        }
+        if (result.status === 'not_found') showMessage(t('scrum_task_not_found'), 'error');
+        clearTaskQuery();
+    },
+    { immediate: true },
+);
+
+const taskModalRef = ref<{ requestClose: () => Promise<boolean> } | null>(null);
+let switchingTask = false;
+
+/** Drop `?task=` so a refresh or Back does not reopen the popup (R11). */
+function clearTaskQuery() {
+    if (route.query.task === undefined) return;
+    const { task: _task, ...rest } = route.query;
+    router.replace({ query: rest });
+}
+
+function closeTaskModal() {
+    showTaskModal.value = false;
+    if (!switchingTask) clearTaskQuery();
+}
+
 function onTaskSaved(task: ScrumTask) {
     showTaskModal.value = false;
+    clearTaskQuery();
     // A task saved for someone else (or unassigned) must not vanish under the "Asignado a" filter
     if (store.isFilteredOutByAssignee(task)) {
         store.pinTaskVisible(task.id);

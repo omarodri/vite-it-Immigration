@@ -188,6 +188,9 @@ const { captureSnapshot, handleClose: guardClose, forceClose } = useModalGuard(
     () => emit('close'),
 );
 
+// Spec 75 — lets the board switch to another task (?task=) through the unsaved-changes guard.
+defineExpose({ requestClose: guardClose });
+
 function toCaseOption(id: number, caseNumber: string | number | null | undefined, clientName?: string | null): CaseOption {
     const number = String(caseNumber ?? id);
     const name = clientName?.trim() ?? '';

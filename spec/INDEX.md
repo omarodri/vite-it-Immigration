@@ -92,6 +92,7 @@
 | 49 | 49_todos_core_desde_workflow | Todos desde Workflow | WFLOW | DONE | 19,46 |
 | 50 | 50_edicion_clonacion_tareas_workflow | Edición/Clonación Tareas | WFLOW | DONE | 46,49 |
 | 71 | 71_scrumboard_vista_lista | Scrumboard: Vista de Lista | WFLOW/UX | PART | 18,42,43 |
+| 75 | 75_busqueda_global_tareas_scrumboard | Búsqueda global: tareas del Scrumboard | WFLOW/UX | DONE | 18,71 |
 
 ---
 

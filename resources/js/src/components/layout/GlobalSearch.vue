@@ -74,7 +74,9 @@
                     <!-- Content -->
                     <div class="min-w-0 flex-1">
                         <div class="text-sm font-semibold text-gray-800 dark:text-white truncate">{{ item.label }}</div>
-                        <div class="text-xs text-gray-500 dark:text-gray-400 truncate">{{ item.description }}</div>
+                        <div class="text-xs text-gray-500 dark:text-gray-400 truncate">
+                            {{ [item.description, item.meta?.completed ? $t('search.completed') : ''].filter(Boolean).join(' · ') }}
+                        </div>
                     </div>
                 </div>
             </div>
@@ -106,6 +108,9 @@
     const inputRef = ref<HTMLInputElement | null>(null);
 
     let debounceTimer: ReturnType<typeof setTimeout>;
+    // Spec 75 (D8) — only the latest request may update the list; slower, older
+    // responses (or ones arriving after close) are discarded.
+    let requestSeq = 0;
 
     const badgeClasses: Record<string, string> = {
         client: 'bg-primary/10 text-primary',
@@ -113,6 +118,7 @@
         companion: 'bg-warning/10 text-warning dark:text-warning',
         event: 'bg-info/10 text-info',
         todo: 'bg-secondary/10 text-secondary',
+        scrum_task: 'bg-dark/10 text-dark dark:bg-white/10 dark:text-white-dark',
         trash: 'bg-danger/10 text-danger',
     };
 
@@ -123,9 +129,12 @@
     watch(query, (val) => {
         clearTimeout(debounceTimer);
         activeIndex.value = -1;
+        // Any change invalidates the request in flight, even during the new debounce window.
+        const seq = ++requestSeq;
         if (val.length < 2) {
             results.value = [];
             isOpen.value = false;
+            isLoading.value = false;
             return;
         }
         isLoading.value = true;
@@ -133,11 +142,13 @@
         debounceTimer = setTimeout(async () => {
             try {
                 const response = await searchService.search(val);
+                if (seq !== requestSeq) return;
                 results.value = response.results;
             } catch {
+                if (seq !== requestSeq) return;
                 results.value = [];
             } finally {
-                isLoading.value = false;
+                if (seq === requestSeq) isLoading.value = false;
             }
         }, 300);
     });
@@ -164,6 +175,8 @@
     }
 
     function close() {
+        requestSeq++;
+        isLoading.value = false;
         isOpen.value = false;
         activeIndex.value = -1;
         query.value = '';
