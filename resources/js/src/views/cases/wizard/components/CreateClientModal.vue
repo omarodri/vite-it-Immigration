@@ -73,14 +73,13 @@
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
                                         <label class="block text-sm font-medium mb-1 dark:text-white">
-                                            {{ $t('clients.email') }} *
+                                            {{ $t('clients.email') }}
                                         </label>
                                         <input
                                             v-model="form.email"
                                             type="email"
                                             class="form-input"
                                             :class="{ 'border-danger': errors.email }"
-                                            required
                                         />
                                         <p v-if="errors.email" class="text-danger text-xs mt-1">
                                             {{ errors.email[0] }}
@@ -88,13 +87,12 @@
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium mb-1 dark:text-white">
-                                            {{ $t('clients.phone') }} *
+                                            {{ $t('clients.phone') }}
                                         </label>
                                         <PhoneInput
                                             v-model="form.phone"
                                             v-model:country-code="form.phone_country_code"
                                             :error="!!errors.phone"
-                                            required
                                         />
                                         <p v-if="errors.phone" class="text-danger text-xs mt-1">
                                             {{ errors.phone[0] }}
