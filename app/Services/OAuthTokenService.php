@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\CalendarReauthRequired;
 use App\Models\OauthToken;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Calendar\CalendarOAuthCredentials;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -14,7 +17,8 @@ use Illuminate\Support\Facades\Log;
 class OAuthTokenService
 {
     public function __construct(
-        private readonly OAuthCredentialService $credentialService
+        private readonly OAuthCredentialService $credentialService,
+        private readonly CalendarOAuthCredentials $calendarCredentials,
     ) {}
 
     /**
@@ -242,8 +246,16 @@ class OAuthTokenService
 
     /**
      * Get a valid calendar access token for a user and provider.
+     *
+     * Spec 76 F0 (M1, SEC-13): never fails silently. A token that can no longer be
+     * used throws CalendarReauthRequired (the connection must be re-authorized);
+     * a transient failure (network, 5xx, lock timeout) throws RuntimeException so
+     * it counts towards the circuit breaker.
+     *
+     * @throws CalendarReauthRequired
+     * @throws \RuntimeException
      */
-    public function getValidUserCalendarToken(User $user, string $provider): ?string
+    public function getValidUserCalendarToken(User $user, string $provider): string
     {
         $token = OauthToken::where('user_id', $user->id)
             ->where('provider', $provider)
@@ -251,17 +263,87 @@ class OAuthTokenService
             ->first();
 
         if (!$token) {
-            return null;
+            throw new CalendarReauthRequired('no_token');
         }
 
         if ($token->isExpiringSoon()) {
-            $token = $this->refreshToken($token);
-            if (!$token) {
-                return null;
-            }
+            $token = $this->refreshUserCalendarToken($token);
         }
 
         return $token->access_token;
+    }
+
+    /**
+     * Spec 76 F0 (M2, SEC-12) — one lock per token (not per tenant/provider, which
+     * made concurrent users get a stale expired token), re-read after acquiring it,
+     * and the calendar-only credentials/directory (SEC-2).
+     */
+    private function refreshUserCalendarToken(OauthToken $token): OauthToken
+    {
+        try {
+            // Lock TTL (60 s) > HTTP timeout (20 s) so it cannot expire mid-refresh;
+            // waiters block up to 25 s, enough to receive the refreshed token.
+            return Cache::lock("oauth_refresh:{$token->id}", 60)->block(25, function () use ($token) {
+                $current = $token->fresh();
+                if (!$current) {
+                    throw new CalendarReauthRequired('no_token');
+                }
+                if (!$current->isExpiringSoon()) {
+                    return $current; // refreshed by another process while we waited
+                }
+                if (!$current->refresh_token) {
+                    throw new CalendarReauthRequired('no_refresh_token');
+                }
+
+                $credentials = $this->calendarCredentials->for($current->provider, Tenant::find($current->tenant_id));
+                if (!$credentials) {
+                    throw new CalendarReauthRequired('not_configured');
+                }
+
+                $endpoint = $current->provider === 'microsoft'
+                    ? CalendarOAuthCredentials::tokenEndpoint($credentials['directory_id'])
+                    : 'https://oauth2.googleapis.com/token';
+
+                $payload = [
+                    'grant_type'    => 'refresh_token',
+                    'client_id'     => $credentials['client_id'],
+                    'client_secret' => $credentials['client_secret'],
+                    'refresh_token' => $current->refresh_token,
+                ];
+                if ($current->provider === 'microsoft') {
+                    $payload['scope'] = CalendarOAuthCredentials::MICROSOFT_SCOPES;
+                }
+
+                $response = Http::timeout(20)->asForm()->post($endpoint, $payload);
+
+                if (!$response->successful()) {
+                    $error = $response->json('error');
+                    // SEC-15: only the enumerated error code, never the description/body.
+                    Log::warning('Calendar token refresh failed', [
+                        'user_id'  => $current->user_id,
+                        'provider' => $current->provider,
+                        'status'   => $response->status(),
+                        'error'    => is_string($error) ? $error : null,
+                    ]);
+
+                    $reauth = $response->status() < 500
+                        ? CalendarReauthRequired::fromEntraError(is_string($error) ? $error : null, (string) $response->json('error_description'))
+                        : null;
+
+                    throw $reauth ?? new \RuntimeException("Calendar token refresh failed (HTTP {$response->status()})");
+                }
+
+                $current->forceFill([
+                    'access_token'  => $response->json('access_token'),
+                    'refresh_token' => $response->json('refresh_token') ?: $current->refresh_token,
+                    'expires_at'    => now()->addSeconds((int) $response->json('expires_in', 3600)),
+                ])->save();
+
+                return $current;
+            });
+        } catch (LockTimeoutException) {
+            throw new \RuntimeException('Calendar token refresh lock timeout');
+        }
     }
 
     /**
@@ -289,96 +371,6 @@ class OAuthTokenService
     }
 
     /**
-     * Get a short-lived application-level Microsoft access token via client credentials flow.
-     * Requires Calendars.ReadWrite granted as an Application permission in Azure.
-     * The result is cached until 60 seconds before expiry.
-     */
-    public function getMicrosoftApplicationToken(int $tenantId): ?string
-    {
-        $cacheKey = "ms_app_calendar_token:{$tenantId}";
-
-        if ($cached = Cache::get($cacheKey)) {
-            return $cached;
-        }
-
-        $tenant = Tenant::find($tenantId);
-        $credentials = $this->credentialService->getMicrosoftCredentials($tenant);
-        if (!$credentials) {
-            return null;
-        }
-
-        $directoryId = $credentials['directory_id']
-            ?? $this->extractMicrosoftDirectoryId($tenantId);
-
-        if (!$directoryId) {
-            Log::warning('getMicrosoftApplicationToken: Azure tenant directory ID not found', [
-                'tenant_id' => $tenantId,
-            ]);
-            return null;
-        }
-
-        $response = Http::timeout(30)->asForm()->post(
-            "https://login.microsoftonline.com/{$directoryId}/oauth2/v2.0/token",
-            [
-                'grant_type'    => 'client_credentials',
-                'client_id'     => $credentials['client_id'],
-                'client_secret' => $credentials['client_secret'],
-                'scope'         => 'https://graph.microsoft.com/.default',
-            ]
-        );
-
-        if (!$response->successful()) {
-            Log::error('Microsoft application calendar token request failed', [
-                'tenant_id' => $tenantId,
-                'status'    => $response->status(),
-                'error'     => $response->json('error_description', $response->json('error', 'Unknown')),
-            ]);
-            return null;
-        }
-
-        $token     = $response->json('access_token');
-        $expiresIn = (int) $response->json('expires_in', 3600);
-
-        Cache::put($cacheKey, $token, now()->addSeconds($expiresIn - 60));
-
-        return $token;
-    }
-
-    /**
-     * Decode the stored tenant Microsoft access-token JWT to extract the Azure
-     * directory (tenant) ID from the `tid` claim. Works even on expired tokens.
-     */
-    private function extractMicrosoftDirectoryId(int $tenantId): ?string
-    {
-        $token = OauthToken::where('tenant_id', $tenantId)
-            ->where('provider', 'microsoft')
-            ->where('purpose', 'storage')
-            ->first();
-
-        // Legacy records without the purpose column
-        if (!$token) {
-            $token = OauthToken::where('tenant_id', $tenantId)
-                ->where('provider', 'microsoft')
-                ->whereNull('purpose')
-                ->first();
-        }
-
-        if (!$token) {
-            return null;
-        }
-
-        $parts = explode('.', $token->access_token);
-        if (count($parts) !== 3) {
-            return null;
-        }
-
-        $padded  = str_pad($parts[1], strlen($parts[1]) + (4 - strlen($parts[1]) % 4) % 4, '=');
-        $payload = json_decode(base64_decode($padded), true);
-
-        return $payload['tid'] ?? null;
-    }
-
-    /**
      * Get credentials for a provider using OAuthCredentialService.
      */
     private function getCredentialsForProvider(string $provider, $tenant): ?array
@@ -396,7 +388,7 @@ class OAuthTokenService
     private function refreshMicrosoftToken(OauthToken $token, array $credentials): ?array
     {
         $scope = match ($token->purpose ?? 'storage') {
-            'calendar' => 'Calendars.ReadWrite offline_access User.Read',
+            'calendar' => CalendarOAuthCredentials::MICROSOFT_SCOPES,
             default    => 'Files.ReadWrite.All Sites.ReadWrite.All offline_access',
         };
 

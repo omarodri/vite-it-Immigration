@@ -47,6 +47,31 @@
 
 ## Implementaciones Recientes
 
+### 2026-12-01 — Spec 76 F0: contención de la sync de calendario con Microsoft
+
+- **Modo delegado únicamente:** se eliminan el token de aplicación (`getMicrosoftApplicationToken`), `MicrosoftCalendarService::withUser()` (`/users/{email}`), `auto_connected` y la auto-provisión (`provisionMicrosoftUsers()` y la autoalta en `POST /calendar-oauth/pull`). Cierra H1 y H2
+- **`CalendarOAuthCredentials`:** el calendario usa SIEMPRE la app del sistema y el directorio `MICROSOFT_TENANT_ID` (rechaza `common`/`organizations`/`consumers` → `not_configured`) para authorize, canje y refresh. Las credenciales Microsoft del despacho solo sirven para storage. Cierra N4 y M13
+- **Errores de token visibles:** `getValidUserCalendarToken()` lanza `CalendarReauthRequired` (`invalid_grant`, `interaction_required`, `consent_required`, `no_refresh_token`, `no_token`, `not_configured`, `app_changed`) → borra el token, `status=reauth_required` + `last_error_code`; los transitorios lanzan `RuntimeException` (circuit breaker). Lock de refresh por token (`oauth_refresh:{id}`, `block(10)`, relectura). Cierra M1 y M2
+- **Desconectar corta de verdad:** `getConnectedProviders()`/`pull()` solo `active`; disconnect borra el token, `paused` y marca `events.sync_detached_at`. Cierra H3
+- **API:** `connected` exige token (M10); solo `last_error_code`, nunca mensajes; `retry` → 409 si `reauth_required`, 502 `sync_failed` sin mensaje (B6). Logs sin cuerpos de Graph ni descripciones del token endpoint (SEC-15)
+- Usuarios o despachos inactivos no sincronizan (D13). `pull()` llama a cada proveedor una vez (B1)
+- **Cola en Hostinger:** `queue:work --stop-when-empty --max-time=50 --tries=3 --queue=high,default` como ÚLTIMA entrada del scheduler (N12)
+- **Datos:** migración `2026_12_01_000001` (enum `reauth_required`, `last_error_code`, `events.sync_detached_at`) + `LegacyCalendarCleanup` (pausa las auto-provisionadas con `last_error_code=auto_provisioned`; invalida tokens de otra app o directorio). Comando `calendar:purge-unconsented [--dry-run]` (E5). En dev: 3 conexiones pausadas, 0 eventos que purgar
+- Perfil (`CalendarConnections.vue`): bloque por proveedor, estado "Reconectar" y mensajes por código (i18n es/en/fr)
+- `/code-review` aplicado:
+  - disconnect solo marca los eventos de ese proveedor y no los de la papelera;
+  - la purga conserva el scope de soft delete (idempotente, no reinicia el plazo de la papelera);
+  - reconectar reinicia la ventana de backfill (`last_pull_at=null`). Reconectar es un consentimiento nuevo: la purga ya no incluye a ese usuario;
+  - un 401 de Graph pasa a `reauth_required`;
+  - `CalendarProviderException` tipada (429 → `throttled`);
+  - lock de refresh 60 s con HTTP 20 s;
+  - errores del callback como códigos enumerados (adelanta SEC-9);
+  - "Desconectar" visible también en estado `error`;
+  - scopes en `CalendarOAuthCredentials::MICROSOFT_SCOPES`.
+  `sync_detached_at` se limpia al volver a sincronizar; el uso por proveedor llega con `external_provider` en F2
+- Tests: `tests/Feature/Calendar/CalendarSyncContainmentTest.php` (30). **Gotcha de test:** tras `actingAs()`, las consultas a modelos con `BelongsToTenant` filtran por el despacho del usuario autenticado; para comprobar filas de otro despacho usar `withoutGlobalScopes()`
+- **Pendiente (fuera del código):** quitar en Entra el permiso de aplicación `Calendars.ReadWrite`; `MICROSOFT_TENANT_ID` en staging y producción (ANTES de migrar, para validar el `tid` de los tokens); cron cada minuto en Hostinger; `calendar:purge-unconsented --dry-run` en staging y producción
+
 ### 2026-11-30 — Spec 75: Búsqueda global encuentra tareas del Scrumboard
 
 - `GlobalSearchService`: bloque `scrum_tasks` (después de `todos`, antes de `trash`), con gate `scrum.view` y una sola consulta (JOIN `scrum_columns`, `users`, `cases` sin papelera; G11). Busca por título o `case_number`, ignorando un `#` inicial. Incluye las finalizadas al final; `meta.completed` solo en este tipo. Mismo patrón que el resto: sin escape de comodines (D5)
@@ -403,3 +428,4 @@ Tres archivos afectados:
 | DT-20 | Suite PHPUnit migrada a MySQL (`vite_it_testing`) el 2026-11-25. Grupo de permisos resuelto (UserFactory asigna tenant por defecto → Profile/Role/TwoFactor/Auth/EmailVerification/ActivityLog en verde). `CaseTest` en verde (payloads con `primary_applicant_type`, test de numeración valida `case_number_seq` en vez del formato). Quedan 21 rojos (de 537): `BaseFolderResolutionTest` + `CaseFolderSyncTest` (8, prefijo "Case-" vs código Spec 65), Workflow (8, inserts sin `case_number_seq`), `TenantOAuthTest` (2), `CompanionTest` (2), `ImportantDateAlertTest::test_urgency_computed_correctly` (1, depende de la zona horaria: falla cuando la fecha local ≠ fecha UTC, p. ej. después de las 19:00 EST). `ClientTest` (1) cerrado por Spec 74 (2026-11-30). Revisar cada uno: ¿test viejo o regresión real? | MEDIA | — |
 | DT-21 | Permisos `scrum.*` solo existen vía `RolePermissionSeeder` (viola G4): en un entorno sin seeder, `scrum.view` no existe → la búsqueda global (Spec 75) solo muestra tareas de tablero a admin/super-admin. Verificar en staging/prod antes de desplegar Spec 75. El usuario decidió no crear migración ni seeder en Spec 75 (D10) | MEDIA | 75 |
 | DT-22 | `Sidebar.vue:983` define `canViewScrumboard` con `'scrumboard.view'` (permiso inexistente; el real es `scrum.view`). Hoy no se usa; si se conecta, ocultaría el tablero a todo el que no sea admin | BAJA | 75 |
+| DT-23 | Escritura bidireccional de eventos importados de **Google Calendar**. En la Spec 76 (E7) quedan en solo lectura. Para implementarla: `GoogleCalendarService::updateEvent` usa `PUT` (`:38`) y borraría los asistentes → pasar a `PATCH` con `If-Match`/etag, campos en lista blanca (sin attendees), reglas de organizador/asistente equivalentes a E6, y el mismo `ReconcileEventPushJob` de la Spec 76 F3b | MEDIA | 76 |

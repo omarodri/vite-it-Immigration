@@ -11,27 +11,14 @@ use Illuminate\Support\Facades\Log;
 
 class MicrosoftCalendarService implements CalendarProviderInterface
 {
-    private const BASE_URL = 'https://graph.microsoft.com/v1.0/me/events';
-
-    private ?string $userEmail = null;
-
     /**
-     * Return a clone of this service scoped to a specific user's mailbox.
-     * When set, all calls use /users/{email}/events (application permissions).
-     * Without it, falls back to /me/events (delegated, for backward compat).
+     * Spec 76 F0 (D1, H1): delegated only — always the signed-in user's own
+     * mailbox (`/me`). Never `/users/{email}` (that needs application permissions).
      */
-    public function withUser(string $email): static
-    {
-        $instance            = clone $this;
-        $instance->userEmail = $email;
-        return $instance;
-    }
+    private const BASE_URL = 'https://graph.microsoft.com/v1.0/me/events';
 
     private function getBaseUrl(): string
     {
-        if ($this->userEmail) {
-            return 'https://graph.microsoft.com/v1.0/users/' . rawurlencode($this->userEmail) . '/events';
-        }
         return self::BASE_URL;
     }
 
@@ -42,9 +29,11 @@ class MicrosoftCalendarService implements CalendarProviderInterface
             ->post($this->getBaseUrl(), $this->toMicrosoftEvent($event));
 
         if (!$response->successful()) {
+            // SEC-15 / B6: never log Graph response bodies (event content, PII).
             Log::error('Microsoft Calendar createEvent failed', [
-                'status' => $response->status(),
-                'body' => $response->body(),
+                'status'     => $response->status(),
+                'error'      => $response->json('error.code'),
+                'request_id' => $response->header('request-id'),
             ]);
             return null;
         }
@@ -97,8 +86,13 @@ class MicrosoftCalendarService implements CalendarProviderInterface
                 ->timeout(30)
                 ->get($url, $params);
 
+            if ($response->status() === 401) {
+                // Token rejected before its expiry (consent revoked, user disabled):
+                // retrying cannot help — the user must reconnect.
+                throw new \App\Exceptions\CalendarReauthRequired('invalid_grant');
+            }
             if (!$response->successful()) {
-                throw new \RuntimeException("Microsoft Graph API error: {$response->status()}");
+                throw new \App\Exceptions\CalendarProviderException('Microsoft Graph', $response->status());
             }
 
             $data = $response->json();

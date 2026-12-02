@@ -1,14 +1,16 @@
 import api from './api';
 
+export type CalendarProvider = 'google' | 'microsoft';
+
 export interface CalendarProviderStatus {
     credentials_configured: boolean;
+    /** Spec 76 F0: true only with an active sync AND a stored token. */
     connected: boolean;
-    expires_at: string | null;
-    is_expired: boolean;
-    sync_status: 'active' | 'error' | 'paused' | null;
+    sync_status: 'active' | 'error' | 'paused' | 'reauth_required' | null;
     last_pull_at: string | null;
     last_push_at: string | null;
-    last_error: string | null;
+    /** Enumerated code (e.g. sync_failed, throttled, invalid_grant) — never a provider message. */
+    last_error_code: string | null;
 }
 
 export interface CalendarConnectionStatus {
@@ -36,7 +38,7 @@ export const calendarSyncService = {
         return data;
     },
 
-    async retry(provider: 'google' | 'microsoft'): Promise<{ success: boolean; pulled_at?: string; message?: string }> {
+    async retry(provider: 'google' | 'microsoft'): Promise<{ success: boolean; pulled_at?: string; error?: string }> {
         const { data } = await api.post(`/calendar-oauth/${provider}/retry`);
         return data;
     },

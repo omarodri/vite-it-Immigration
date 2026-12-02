@@ -24,6 +24,7 @@ class CalendarSyncStatus extends Model
         'status',
         'last_error',
         'error_count',
+        'last_error_code',
     ];
 
     protected $casts = [

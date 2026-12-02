@@ -40,6 +40,7 @@ class Event extends Model
         'end_date'       => 'datetime',
         'all_day'        => 'boolean',
         'last_synced_at' => 'datetime',
+        'sync_detached_at' => 'datetime',
     ];
 
     public static array $categories = [

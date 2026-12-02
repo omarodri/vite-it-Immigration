@@ -122,6 +122,7 @@
 | 45 | 45_sincronizacion_calendarios_externos | Sync Calendarios Externos (base — ver 62) | CAL | PART | 22,24,62 |
 | 62 | 62_sincronizacion_calendarios_externos | Sync Calendarios — Completar Gaps | CAL | DONE | 22,24,45 |
 | 73 | 73_validacion_sync_calendario_microsoft | Validación Sync Microsoft (hallazgos + plan de pruebas) | CAL | PEND | 45,62 |
+| 76 | 76_sync_calendario_microsoft_delegado | Sync Microsoft delegado: privacidad, delta, push bidireccional, webhooks (fases F0-F6) | CAL/AUTH | PART | 45,62,73 |
 
 ---
 

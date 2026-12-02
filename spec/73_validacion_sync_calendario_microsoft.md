@@ -18,7 +18,7 @@ relacionados:
 | Fecha | 2026-11-25 |
 | Alcance | Conexión Microsoft desde `users/profile`, OAuth/tokens, pull/push con Microsoft Graph, visualización en `apps/calendar`, aislamiento, jobs |
 | Specs relacionadas | [Spec 45](45_sincronizacion_calendarios_externos.md) (base, `PART`), [Spec 62](62_sincronizacion_calendarios_externos.md) (gaps, marcada `DONE` con Fase 4 "Tests y Validación" pendiente) |
-| Estado de la funcionalidad | **No validable todavía** — ver §5 (6 hallazgos de severidad alta) y §8 (preguntas abiertas) |
+| Estado de la funcionalidad | **No validable todavía** — ver §5 (6 hallazgos de severidad alta). Preguntas P1-P15 y Q1-Q4 respondidas el 2026-11-30 (§8, §13); evaluación y propuesta de corrección en §9-§12. Listo para redactar la spec de implementación (§12) |
 
 > Convención de severidad usada en §5: **Alta** = exposición de datos/seguridad o comportamiento central roto en casos comunes · **Media** = incorrecto en escenarios concretos o degradación silenciosa · **Baja** = cosmético, ruido o mantenibilidad.
 
@@ -475,24 +475,203 @@ Convenciones: MySQL `vite_it_testing` (ver `CLAUDE.md`), `RefreshDatabase`, **to
 
 ---
 
-## 8. Preguntas abiertas
+## 8. Preguntas y respuestas (respondidas el 2026-11-30)
 
-No se asumen respuestas; cada una condiciona requisitos, tests o severidades.
+| # | Pregunta (resumen) | Respuesta del usuario | Decisión resultante |
+|---|---|---|---|
+| P1 | ¿Modo aplicación o delegado? | **Delegado.** Evaluar implicaciones | **D1** — Solo OAuth delegado. Se elimina el modo aplicación (token `client_credentials`, `auto_connected`, `/users/{email}`). Evaluación en §9.1 |
+| P2 | ¿App por firma o del sistema? ¿`MICROSOFT_TENANT_ID`? ¿`@outlook.com`? | **Credenciales del sistema**; solo se sincroniza la agenda del usuario autenticado. Tenant ID `5dcfcd60-c5f5-446f-9df2-078baa854656` | **D2** — Una sola app del sistema; las credenciales Microsoft del tenant no se usan para calendario. Directorio fijo → ver implicación en §9.1 y pregunta Q1 (§13) |
+| P3 | ¿Quién ve los eventos de Outlook de un consultor? | Los eventos pueden ser **públicos o privados según la elección del usuario** | **D3** — Visibilidad por evento: los públicos se ven en el calendario compartido; los privados solo los ve su dueño. Detalle pendiente en Q2 (§13) |
+| P4 | ¿Qué roles pueden conectar su calendario? | Todos los usuarios con un rol con derecho de acceso. **Crear un permiso nuevo** | **D4** — Permiso nuevo `calendar_sync.connect` sembrado en **migración** (G4) y asignado a los roles que hoy tienen `events.view`: `super-admin`, `admin`, `consultor`, `apoyo` (interpretación; `contador`, `cliente` y `user` no tienen acceso al calendario) |
+| P5 | ¿Solo lectura o bidireccional? ¿Asignar a otro consultor escribe en su Outlook? | **Lectura y escritura en ambas direcciones.** Sí, si es posible, añadir eventos a otro consultor | **D5** — Las ediciones en la app de un evento importado vuelven a Outlook. Un evento local asignado a otro consultor se escribe en el Outlook de **ese** consultor (con su propio token; ver §9.1). Reasignar un evento importado: pregunta Q3 (§13) |
+| P6 | ¿Push a Google y Microsoft a la vez? | **No será posible conectar ambos**: son mutuamente excluyentes | **D6** — Conectar un proveedor exige que el otro esté desconectado (validado en backend). M4 deja de aplicar |
+| P7 | Al desconectar, ¿qué se borra? | **No se borra nada.** Evaluar si conviene conservar el token | **D7** — Se conservan los eventos (importados y creados en Outlook). Recomendación sobre el token en §9.2: **borrarlo** |
+| P8 | ¿Ocurrencias recurrentes? ¿Borrados de Outlook se reflejan? | Los borrados en Outlook **se borran en la app**. Mostrar **todas las ocurrencias** | **D8** — Pull con `calendarView/delta` (ocurrencias + excepciones + `@removed`). Resuelve H6 (c, d) |
+| P9 | ¿Qué calendarios? | **Solo el calendario principal** ligado al correo | **D9** — `/me/calendarView` (calendario principal). Sin calendarios secundarios ni compartidos |
+| P10 | ¿Ventana por fecha de evento? ¿Latencia o webhooks? | **Webhooks** (aclarar qué son) | **D10** — Notificaciones de cambio de Graph (webhooks) + delta query + polling de respaldo. Explicación en §9.3 |
+| P11 | ¿Hay `queue:work` y cron en producción? | **Hay cron activo** en producción | **D11** — Cron confirmado. `queue:work` **no** confirmado y no está en el scheduler (`routes/console.php`): ver Q4 (§13) |
+| P12 | ¿Reunión con varios consultores: un evento o uno por consultor? | **Uno por consultor** | **D12** — Se mantiene un evento por buzón. M11 deja de ser un hallazgo (es el comportamiento deseado); con D3, cada copia respeta la visibilidad de su dueño |
+| P13 | ¿Sincronizar usuarios inactivos? | **No** | **D13** — Se excluyen usuarios inactivos y tenants inactivos del pull, el push, los webhooks y la renovación de suscripciones |
+| P14 | ¿Cómo mostrar el cuerpo HTML? ¿Límite de 2000? | **Se mantiene el límite.** Mostrar el HTML de forma profesional y agradable | **D14** — HTML saneado en el servidor y mostrado formateado en modo lectura; edición como texto. Propuesta en §10 (R-D14) |
+| P15 | ¿Zona horaria de referencia? | **La configurada en el perfil del consultor** | **D15** — `user_profiles.timezone` (ya existe; por defecto `UTC`). Implicaciones en §10 (R-D15) |
 
-| # | Pregunta | Afecta |
+---
+
+## 9. Evaluaciones solicitadas
+
+### 9.1 P1 — Implicaciones del modo delegado
+
+**Qué significa.** Cada usuario inicia sesión en Microsoft y concede a VITE-IT permiso para **su propio** calendario (`Calendars.ReadWrite`, `offline_access`, `User.Read`). La app actúa **en nombre de ese usuario** (`/me/...`) y nunca puede acceder a un buzón cuyo dueño no haya iniciado sesión.
+
+**Ventajas (lo que resuelve):**
+- **H1 desaparece.** Sin permiso de aplicación no hay acceso "a cualquier buzón por email". Hay que **quitar en Entra el permiso *Application* `Calendars.ReadWrite`** y su *admin consent* (acción manual en el portal de Azure), no solo dejar de usarlo en el código.
+- **H2 desaparece.** No hay auto-provisión: solo sincroniza quien pulsa "Conectar" y completa el login (opt-in real).
+- **R28 a nivel de Graph:** el token de A solo sirve para el calendario de A.
+
+**Consecuencias y requisitos nuevos:**
+
+| # | Implicación | Qué exige |
 |---|---|---|
-| P1 | ¿Qué modo de autenticación es el previsto en producción: **permisos de aplicación** (todas las cuentas de la organización, sin consentimiento individual) o **delegado opt-in** por consultor? Si es de aplicación, ¿se configuró una *Application Access Policy* en Exchange Online para limitar los buzones accesibles? | R1, R4, H1, H2 |
-| P2 | ¿Cada tenant (firma) registra su propia app en Entra ID (`ms_client_id/secret/directory_id` en Settings) o se usan las credenciales del sistema? ¿Qué valor tiene `MICROSOFT_TENANT_ID` en producción? ¿La app es *single-tenant*, *multi-tenant*, y admite cuentas personales `@outlook.com`? | H1, M13, MP-1C |
-| P3 | ¿Los eventos importados del Outlook de un consultor deben verlos los demás usuarios del tenant? ¿Todos, solo título "Ocupado", o nada? ¿Y los marcados como **Privado**? ¿Qué ve un usuario con rol `cliente`? | R28, H4, T-F11 |
-| P4 | ¿Qué roles pueden conectar su calendario Microsoft (`consultor`, `apoyo`, `admin`, `contador`, `cliente`)? ¿Se necesita un permiso nuevo (p. ej. `calendar_sync.connect`)? | R5, M14, T-F10 |
-| P5 | ¿Los eventos de Outlook deben ser **de solo lectura** en la app o sus ediciones deben volver a Outlook? ¿Asignar/reasignar un evento local a otro consultor debe escribir en el Outlook de ese consultor (y borrarlo del anterior)? | R25, M5, M7, MP-4.4, MP-9.4 |
-| P6 | Con Google y Microsoft conectados a la vez, ¿el push debe ir a ambos o a uno preferido? | R19, M4 |
-| P7 | Al desconectar: ¿se deben borrar los eventos importados?, ¿los eventos que la app creó en Outlook?, ¿revocar/borrar el token delegado? | R23, H3, MP-7 |
-| P8 | ¿Deben mostrarse todas las ocurrencias de eventos recurrentes (Spec 45 lo dejó fuera del MVP)? ¿Y los eventos eliminados en Outlook deben eliminarse en la app? | R14, R15, H6 |
-| P9 | ¿Solo se sincroniza el calendario principal o también calendarios secundarios o compartidos? | Alcance de H6 |
-| P10 | ¿La ventana debe ser por fecha del evento (6 meses atrás, 12 adelante)? ¿Son aceptables 15 min de latencia o se quieren webhooks (*subscriptions* de Graph, con renovación periódica)? | R11, M12 |
-| P11 | ¿En producción hay `queue:work` y cron activos? `pull()` está pensado para *shared hosting* sin cron; sin worker, **el push nunca se ejecuta** (`QUEUE_CONNECTION=database`). | R17, M12 |
-| P12 | Si una reunión tiene a varios consultores, ¿se quiere un único evento en la app o uno por consultor? | M11, MP-9.3 |
-| P13 | ¿Se deben sincronizar usuarios inactivos o con el tenant inactivo? | H2, B7 |
-| P14 | ¿Cómo debe mostrarse la descripción de Outlook (HTML → texto plano, truncada)? ¿Se mantiene el límite de 2000 caracteres? | M9 |
-| P15 | ¿Qué zona horaria se considera la de referencia del consultor (navegador, perfil de usuario, tenant)? Hoy solo existe la del navegador. | R26 |
+| I1 | **Escribir en el Outlook de otro consultor** (D5) solo es posible con el token de **ese** consultor. Si B no ha conectado su calendario, el evento asignado a B queda solo en la app | El push usa el token del asignado; si no tiene conexión activa, no se hace push y la UI lo indica ("B no tiene Outlook conectado") |
+| I2 | **Directorio único** (`5dcfcd60-…`, app de un solo inquilino): solo pueden iniciar sesión cuentas de **ese** directorio de Entra (y sus invitados B2B). Cuentas `@outlook.com` y usuarios de **otras** organizaciones Microsoft 365 **no** pueden conectar | Confirmar Q1. Si las firmas tienen su propio Microsoft 365, la app debe ser **multiinquilino** (`organizations`) y el admin de cada firma puede tener que dar consentimiento |
+| I3 | **Refresh contra `/common` con app de un solo inquilino** (`OAuthTokenService.php:404`). Microsoft rechaza `/common` para apps de un solo inquilino (error AADSTS50194). **Muy probable:** el token deja de refrescarse a la hora y, por M1, la sync se detiene sin error visible | Refresh (y authorize/token) contra el **mismo** directorio configurado. Verificar con MP-5.1. Sube M13 a severidad **Alta** |
+| I4 | **Consentimiento:** si la organización bloquea el consentimiento de usuarios, cada consultor verá "Necesita aprobación del administrador" | Un admin de Entra concede *admin consent* a los permisos **delegados** una sola vez (no da acceso a buzones ajenos) |
+| I5 | **Vida del refresh token:** ~90 días deslizantes; se invalida si el usuario cambia la contraseña, un admin revoca sesiones, o una política de acceso condicional (MFA, dispositivo) exige interacción | Detectar `invalid_grant` / `interaction_required` → `status=error` + aviso "Reconectar" en el perfil (corrige M1) |
+| I6 | **H5 pasa a ser el riesgo principal**: el callback OAuth sin autenticar permite vincular el Outlook de una víctima a la cuenta del atacante | El callback debe exigir la sesión del usuario que inició el flujo (cookie de sesión + `state` ligado a esa sesión), y opcionalmente PKCE |
+| I7 | **Identidad conectada:** el usuario puede iniciar sesión en Microsoft con una cuenta distinta a su email de VITE-IT | Guardar y mostrar en el perfil la cuenta conectada (`/me` → `userPrincipalName`, `id`). Recomendado: no bloquear si difiere, pero mostrarlo claramente |
+| I8 | **Jobs en segundo plano** (pull, push, renovación de webhooks) funcionan sin el usuario presente gracias a `offline_access` | Sin cambios; el refresh debe ser fiable (I3) y con un lock **por usuario** (corrige M2) |
+| I9 | Las credenciales Microsoft del tenant (Settings → OAuth) siguen sirviendo para **storage** (OneDrive/SharePoint) | El calendario usa siempre la app del sistema (D2); no tocar el flujo de storage |
+
+### 9.2 P7 — ¿Conservar el token al desconectar?
+
+**Recomendación: borrar el token delegado al desconectar** (conservando los eventos, como decidiste, y el registro `calendar_sync_status` en `paused` con su historial).
+
+| Conservarlo | Borrarlo |
+|---|---|
+| ✅ "Reconectar" podría reactivar sin login… pero hoy reconectar **ya repite el OAuth** y emite tokens nuevos, así que el token viejo no aporta nada | ✅ **Mínimo privilegio:** "Desconectado" significa que la app ya no puede leer ni escribir el Outlook. Con el token guardado, la app conserva esa capacidad hasta 90 días |
+| ❌ Un refresh token vigente es una **credencial de acceso al buzón**. Si se filtran la BD y la `APP_KEY`, o hay un bug como H3, se puede seguir usando | ✅ Coherente con la expectativa del usuario y con protección de datos (dejar de tratar datos cuando se retira el consentimiento) |
+| ❌ Es exactamente la causa de que H3 siga escribiendo en Outlook tras desconectar | ✅ Corta también las suscripciones de webhooks (se borran en Graph antes de borrar el token) |
+
+Notas:
+- Microsoft no ofrece un endpoint para revocar un refresh token concreto de una app; `revokeSignInSessions` cierra **todas** las sesiones del usuario (desproporcionado). Basta con borrarlo de nuestra BD y, en el perfil, enlazar a `myapps.microsoft.com` para quien quiera retirar el consentimiento.
+- Orden al desconectar: borrar suscripciones de webhook en Graph → borrar token → `status=paused`. Los eventos quedan como "copia local" (siguen visibles según D3; ya no se sincronizan).
+
+### 9.3 P10 — ¿Qué son los webhooks?
+
+**Hoy (polling):** cada 15 minutos la app pregunta a Microsoft "¿hay algo nuevo en el calendario de A?". La mayoría de las veces la respuesta es "no". La latencia es de 15 a 30 minutos y se hacen muchas llamadas inútiles.
+
+**Webhooks (notificaciones de cambio de Microsoft Graph):** la app le dice a Microsoft una sola vez "avísame cuando cambie algo en el calendario de A" (una **suscripción**). Cuando A crea, mueve o borra un evento en Outlook, Microsoft envía un aviso a una URL pública de VITE-IT (p. ej. `https://app…/api/webhooks/microsoft/calendar`). La app recibe el aviso y entonces pide los cambios (delta query). Latencia típica: segundos a pocos minutos.
+
+**Lo que implica:**
+
+| Aspecto | Detalle |
+|---|---|
+| URL pública HTTPS | Microsoft debe poder llegar al servidor. Staging y producción sí; en local hace falta un túnel (p. ej. ngrok) para probar |
+| Validación al crear | Al crear la suscripción, Microsoft llama a la URL con un `validationToken` que hay que devolver en < 10 s |
+| Seguridad | El endpoint no lleva sesión. Cada aviso se valida con un `clientState` secreto por suscripción; avisos que no coinciden se descartan |
+| Caducidad | Las suscripciones a eventos de Outlook caducan en pocos días (máximo ~7 según la documentación actual de Microsoft; verificar al implementar). Hace falta un job que las **renueve** antes de caducar |
+| Fiabilidad | Microsoft no garantiza la entrega de todos los avisos. Se mantiene un **polling de respaldo** (p. ej. cada 1-6 h) con delta query para no perder cambios |
+| Respuesta rápida | El endpoint debe responder `202` enseguida y procesar en cola (`queue:work` imprescindible → Q4) |
+| Ciclo de vida | Suscribirse a avisos de ciclo de vida (`reauthorizationRequired`, `missed`) para renovar o resincronizar |
+| Solo en un sentido | Los webhooks cubren **Outlook → app**. **App → Outlook** sigue siendo el push actual (job en cola) |
+
+---
+
+## 10. Requisitos revisados (sustituyen a las [SUPOSICIÓN] de §2)
+
+| ID | Requisito |
+|---|---|
+| R-D1 | Solo OAuth delegado (`/me`). Se eliminan `getMicrosoftApplicationToken` para calendario, `auto_connected`, `withUser(email)` y `provisionMicrosoftUsers()`. R1 y R4 quedan sustituidos |
+| R-D2 | App del sistema con directorio `5dcfcd60-…`: authorize, token **y refresh** contra ese directorio (corrige M13/I3) |
+| R-D3 | Cada evento tiene visibilidad `public` o `private`. Importados: `sensitivity ∈ {private, confidential}` → `private`. En la app, el dueño puede cambiarla y el cambio viaja a Outlook (`sensitivity`). Los privados solo los ve su dueño (detalle en Q2) |
+| R-D4 | Permiso `calendar_sync.connect` (migración, G4) para `redirect`, `callback`, `pull`, `disconnect`, `retry`. Sin permiso → 403. El job y los webhooks ignoran a usuarios que lo hayan perdido |
+| R-D5 | Editar o borrar en la app un evento importado → PATCH/DELETE en el Outlook de su dueño con el token del dueño. Evento local asignado a B → push al Outlook de B si B tiene conexión activa |
+| R-D6 | Google y Microsoft mutuamente excluyentes: `redirect` del proveedor X devuelve 409 si Y está `active` o `error` |
+| R-D7 | Desconectar: borra suscripciones y token; `status=paused`; **ningún** pull ni push posterior (corrige H3); eventos conservados |
+| R-D8 | Pull con `/me/calendarView/delta` (ventana `calendar_backfill_months` / `calendar_lookahead_months`, G19): una fila por ocurrencia; `@removed` → soft delete. El `deltaLink` se guarda en `calendar_sync_status.sync_token` (hoy sin uso). Re-base periódica de la ventana (la de `calendarView/delta` es fija al iniciarse) |
+| R-D9 | Solo calendario principal |
+| R-D10 | Webhooks de Graph + renovación de suscripciones + polling de respaldo (§9.3) |
+| R-D12 | Un evento por consultor (M11 aceptado como diseño) |
+| R-D13 | Usuarios inactivos o de tenants inactivos: sin pull, push, webhooks ni renovación |
+| R-D14 | Cuerpo de Outlook: se pide en HTML, se **sanea en el servidor** (lista blanca de etiquetas; sin scripts, estilos peligrosos, iframes ni imágenes remotas de rastreo) y se guarda truncado de forma segura a **2000 caracteres de texto visible** sin romper etiquetas, con enlace "Ver completo en Outlook" (`webLink`) si se truncó. La vista de detalle lo muestra formateado (tipografía del proyecto, enlaces en pestaña nueva, modo oscuro). Al editar, se edita texto; si el usuario **no** cambió la descripción, el PATCH a Outlook **no** envía `body`, para no destruir el formato original (corrige M9) |
+| R-D15 | La zona del perfil (`user_profiles.timezone`) es la referencia: cabecera `Prefer: outlook.timezone` en Graph, eventos all-day calculados en esa zona y `apps/calendar` mostrado en esa zona. Como el valor por defecto es `UTC`, al conectar se pide al usuario confirmar su zona si sigue en `UTC` |
+
+---
+
+## 11. Hallazgos tras las decisiones
+
+| ID | Estado tras D1-D15 |
+|---|---|
+| H1 | **Se elimina** al quitar el modo aplicación (R-D1) + quitar el permiso de aplicación en Entra (acción manual) |
+| H2 | **Se elimina** (R-D1: sin auto-provisión) |
+| H3 | **Sigue: corregir** (R-D7) |
+| H4 | **Sigue, redefinido** por D3: privados solo para el dueño; públicos visibles; edición según Q2 |
+| H5 | **Sigue: corregir. Es el riesgo principal** del modo delegado (I6) |
+| H6 | **Se resuelve** con R-D8 + R-D10 |
+| M1 | Sigue: corregir (I5) |
+| M2 | Sigue: lock por usuario (I8) |
+| M3 | Sigue: los errores de push deben reintentar y quedar visibles |
+| M4 | **No aplica** (D6) |
+| M5 | Sigue: depende de Q3 |
+| M6 | Sigue: all-day en la zona del perfil (R-D15) |
+| M7 | **Se resuelve** con R-D5 (bidireccional) |
+| M8 | Sigue: más relevante con webhooks (respetar `Retry-After`) |
+| M9 | Se resuelve con R-D14 |
+| M10 | Sigue: "Conectado" solo con token válido |
+| M11 | **No aplica** (D12) |
+| M12 | Se resuelve en gran parte: backfill y pull pasan a cola (requiere Q4) |
+| M13 | **Sube a Alta** (I3) — corregir |
+| M14 | Se resuelve con R-D4 |
+| B1-B10 | Siguen; se corrigen en la fase que toque el archivo |
+
+---
+
+## 12. Propuesta de implementación
+
+El alcance resultante es un **feature grande** (seguridad OAuth, datos personales, webhooks públicos, cambio de modelo de sincronización). Según `CLAUDE.md`, va en una **spec nueva** (`spec/76_…`), precedida de análisis con los agentes `architect` y `cybersecurity`. Fases propuestas, cada una desplegable por separado:
+
+| Fase | Contenido | Hallazgos |
+|---|---|---|
+| F0 — Contención (urgente) | Quitar modo aplicación y auto-provisión; desconectar = sin pull/push y borra token; refresh contra el directorio correcto; errores de refresh visibles | H1, H2, H3, M13, M1 |
+| F1 — Seguridad OAuth y acceso | Callback ligado a la sesión (H5); permiso `calendar_sync.connect` en migración; exclusión Google/Microsoft; usuarios inactivos | H5, M14, D6, D13 |
+| F2 — Pull completo | `calendarView/delta`, ocurrencias, borrados, ventana por fecha, zona del perfil, backfill en cola | H6, M6, M12, R-D15 |
+| F3 — Visibilidad y edición bidireccional | Campo `visibility`, filtro en `GET /api/events` y `EventPolicy`, push de ediciones de importados, push al asignado con su token | H4, M5, M7, D3, D5 |
+| F4 — Webhooks | Endpoint público, suscripciones, renovación, ciclo de vida, polling de respaldo | D10, M8 |
+| F5 — Cuerpo HTML | Saneado, truncado seguro, vista formateada, PATCH sin `body` si no cambió | M9, D14 |
+| F6 — Tests y validación | Tests de §6 actualizados a las decisiones + plan manual §4 en staging | DoD |
+
+**Acciones fuera del código (para el responsable de Entra/servidor):**
+1. Quitar el permiso de aplicación `Calendars.ReadWrite` y su consentimiento en la app del sistema.
+2. Verificar en la app: permisos delegados `Calendars.ReadWrite`, `offline_access` y `User.Read`, con la redirect URI `{APP_URL}/api/calendar-oauth/microsoft/callback` para staging y producción.
+3. Configurar `MICROSOFT_TENANT_ID=5dcfcd60-c5f5-446f-9df2-078baa854656` en staging y producción.
+4. Para F4: URL pública HTTPS accesible desde Microsoft.
+
+---
+
+## 13. Preguntas de seguimiento (respondidas el 2026-11-30)
+
+| # | Pregunta | Respuesta | Decisión |
+|---|---|---|---|
+| Q1 | ¿Todos los usuarios están en el directorio `5dcfcd60-…`? | **Sí**, todos tienen cuenta en el mismo directorio | **D16** — La app sigue siendo de un solo inquilino. I2 deja de ser un riesgo. Se mantiene I3: authorize, token **y refresh** contra `5dcfcd60-…` |
+| Q2 | Privados: ¿nada u "Ocupado"? ¿Quién edita los públicos? | Los demás ven un **bloque "Ocupado" sin detalles**. **Solo el dueño** puede editar | **D17** — Ver R-D17 |
+| Q3 | Reasignar un evento importado de A a B | **Crear una copia** | **D18** — Ver R-D18 (con una salvaguarda para reuniones con asistentes) |
+| Q4 | ¿`queue:work` en producción? | Hosting compartido (Hostinger): **solo cron jobs**, sin procesos permanentes | **D19** — Ver R-D19 |
+
+### Requisitos derivados
+
+**R-D17 — Visibilidad y edición**
+- **Evento privado de A, visto por otro usuario:** la API devuelve solo `id`, `start_date`, `end_date`, `all_day`, `is_private=true` y `title = "Ocupado"` (i18n en el frontend). Sin descripción, ubicación, expediente, asistentes ni `external_id`. El filtrado se hace **en el backend** (`EventResource`/`EventController`), no ocultándolo en la UI.
+- **Evento público de A:** los demás lo ven completo, en solo lectura.
+- **Edición y borrado** de un evento importado (público o privado): solo su dueño (`assigned_to_id`), y también los admin (bypass `Gate::before`, G25; pendiente de confirmar si deben poder editar el Outlook de otros, ver nota). `EventPolicy::update/delete` → 403 para el resto (hoy solo compara `tenant_id`).
+- **UI:** el bloque "Ocupado" no abre el formulario de edición y no se puede arrastrar.
+- *Nota:* con el bypass de admin (G25), un admin podría editar el Outlook de un consultor. Si no se desea, `EventPolicy` debe excluir explícitamente a los admin para eventos importados. Se decidirá al redactar la spec de implementación.
+
+**R-D18 — Reasignar un evento importado de A a B ("copia")**
+- Requiere que B tenga Outlook conectado. Si no, la reasignación se rechaza con un mensaje claro.
+- Se **crea una copia** en el Outlook de B (título, horario, descripción, ubicación y visibilidad; **sin** asistentes ni enlace de Teams, porque no se pueden transferir) y el evento local pasa a apuntar a la copia (`external_id` de B, `assigned_to_id = B`).
+- **Original en el Outlook de A:**
+  - si A es el único participante, se **borra**;
+  - si A es el **organizador de una reunión con asistentes**, **no se borra**: borrarlo enviaría una **cancelación a todos los asistentes**, incluidos clientes externos. Se conserva en A y se avisa en la UI ("La reunión original sigue en el Outlook de A");
+  - si A es **asistente** (la reunión la organiza otra persona), no se borra.
+- El cambio queda registrado en el activity log.
+
+**R-D19 — Colas en hosting compartido (Hostinger)**
+- Un solo cron en Hostinger, **cada minuto**, tipo "Personalizado":
+  `/usr/bin/php /home/u938253689/<ruta-de-la-app>/artisan schedule:run >> /dev/null 2>&1`
+  (`<ruta-de-la-app>` = carpeta que contiene `artisan`). La opción "PHP" del panel solo admite un archivo, sin argumentos.
+- En `routes/console.php`, el scheduler lanza la cola en cada ejecución:
+  `Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3')->everyMinute()->withoutOverlapping(5);`
+  Procesa lo pendiente y termina antes del siguiente minuto. `withoutOverlapping(5)` evita dos workers a la vez y libera el bloqueo a los 5 minutos si un proceso muere.
+- **Consecuencias:**
+  - el push a Outlook y el procesamiento de los webhooks tienen hasta **1 minuto de latencia**;
+  - un job largo (backfill inicial de un buzón grande) debe trocearse por páginas de Graph, encolando la siguiente página, para no superar los 50 s ni los límites de CPU del hosting;
+  - el endpoint de webhooks responde `202` al instante y solo encola.
+- **Verificar en staging:**
+  - que el cron se ejecuta cada minuto (algunos planes compartidos limitan la frecuencia);
+  - que `php -v` del cron es ≥ 8.2;
+  - que la tabla `jobs` se vacía.
+- **Contexto:** esto también explica por qué hoy el push puede no ejecutarse nunca: el scheduler actual no lanza `queue:work` (`routes/console.php`).
+
+### Estado
+
+Sin preguntas abiertas. Siguiente paso: redactar la **spec de implementación** (`spec/76_…`) con las fases F0-F6 de §12, incorporando D16-D19, precedida del análisis `architect` + `cybersecurity` que exige `CLAUDE.md` para features grandes con datos personales y credenciales.

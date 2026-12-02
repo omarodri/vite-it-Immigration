@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Calendar;
 
+use App\Exceptions\CalendarProviderException;
+use App\Exceptions\CalendarReauthRequired;
 use App\Models\CalendarSyncStatus;
 use App\Models\Event;
+use App\Models\OauthToken;
 use App\Models\User;
-use App\Services\OAuthCredentialService;
 use App\Services\OAuthTokenService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -20,16 +22,20 @@ class CalendarSyncService
         private readonly GoogleCalendarService $googleService,
         private readonly MicrosoftCalendarService $microsoftService,
         private readonly OAuthTokenService $tokenService,
-        private readonly OAuthCredentialService $credentialService,
     ) {}
 
     public function pushEvent(Event $event, User $user): void
     {
         $provider = $this->getConnectedProvider($user);
-        if (!$provider) return;
+        if (!$provider || !$this->isSyncable($user)) return;
 
-        [$service, $token] = $this->resolveServiceAndToken($provider, $user);
-        if (!$token) return;
+        try {
+            [$service, $token] = $this->resolveServiceAndToken($provider, $user);
+        } catch (CalendarReauthRequired $e) {
+            // Retrying cannot help: stop here and ask the user to reconnect.
+            $this->markReauthRequired($user, $provider, $e->reason);
+            return;
+        }
 
         try {
             if ($event->external_id) {
@@ -44,6 +50,7 @@ class CalendarSyncService
                     'external_etag'     => $result['etag'] ?? null,
                     'last_synced_at'    => now(),
                     'synced_by_user_id' => $user->id,
+                    'sync_detached_at'  => null,
                 ]);
 
                 CalendarSyncStatus::where('user_id', $user->id)
@@ -55,7 +62,7 @@ class CalendarSyncService
                 'event_id' => $event->id,
                 'user_id'  => $user->id,
                 'provider' => $provider,
-                'error'    => $e->getMessage(),
+                'error'    => class_basename($e),
             ]);
             throw $e;
         }
@@ -64,10 +71,14 @@ class CalendarSyncService
     public function deleteExternalEvent(string $externalId, User $user): void
     {
         $provider = $this->getConnectedProvider($user);
-        if (!$provider) return;
+        if (!$provider || !$this->isSyncable($user)) return;
 
-        [$service, $token] = $this->resolveServiceAndToken($provider, $user);
-        if (!$token) return;
+        try {
+            [$service, $token] = $this->resolveServiceAndToken($provider, $user);
+        } catch (CalendarReauthRequired $e) {
+            $this->markReauthRequired($user, $provider, $e->reason);
+            return;
+        }
 
         $service->deleteEvent($token, $externalId);
     }
@@ -85,13 +96,20 @@ class CalendarSyncService
             ->where('provider', $provider)
             ->first();
 
-        if (!$syncStatus || $syncStatus->status === 'error') {
+        // Spec 76 F0 (H3, D13): only an `active` connection of an active user/tenant syncs.
+        // `paused` (disconnected), `error` (circuit open) and `reauth_required` never do.
+        if (!$syncStatus || $syncStatus->status !== 'active' || !$this->isSyncable($user)) {
             return;
         }
 
-        [$service, $token] = $this->resolveServiceAndToken($provider, $user);
-        if (!$token) {
-            return;
+        try {
+            [$service, $token] = $this->resolveServiceAndToken($provider, $user);
+        } catch (CalendarReauthRequired $e) {
+            $this->markReauthRequired($user, $provider, $e->reason);
+            throw $e;
+        } catch (\Throwable $e) {
+            $this->handlePullError($syncStatus, $e);
+            throw $e;
         }
 
         $tenant          = $user->tenant;
@@ -106,11 +124,15 @@ class CalendarSyncService
             $this->processExternalEvents($externalEvents, $user, $provider);
 
             $syncStatus->update([
-                'last_pull_at' => now(),
-                'status'       => 'active',
-                'error_count'  => 0,
-                'last_error'   => null,
+                'last_pull_at'    => now(),
+                'status'          => 'active',
+                'error_count'     => 0,
+                'last_error'      => null,
+                'last_error_code' => null,
             ]);
+        } catch (CalendarReauthRequired $e) {
+            $this->markReauthRequired($user, $provider, $e->reason);
+            throw $e;
         } catch (\Throwable $e) {
             $this->handlePullError($syncStatus, $e);
             throw $e;
@@ -122,19 +144,57 @@ class CalendarSyncService
     private function handlePullError(CalendarSyncStatus $syncStatus, \Throwable $e): void
     {
         $newCount = $syncStatus->error_count + 1;
+        // SEC-15 / B6: only an enumerated code reaches the DB and the API, never
+        // exception messages (they may carry provider response fragments).
+        $code = ($e instanceof CalendarProviderException && $e->isThrottled()) ? 'throttled' : 'sync_failed';
+
         $syncStatus->update([
-            'error_count' => $newCount,
-            'last_error'  => substr($e->getMessage(), 0, 500),
-            'status'      => $newCount >= 5 ? 'error' : $syncStatus->status,
+            'error_count'     => $newCount,
+            'last_error'      => null,
+            'last_error_code' => $code,
+            'status'          => $newCount >= 5 ? 'error' : $syncStatus->status,
         ]);
 
         if ($newCount >= 5) {
-            \Log::warning('Calendar sync circuit breaker opened', [
+            Log::warning('Calendar sync circuit breaker opened', [
                 'user_id'  => $syncStatus->user_id,
                 'provider' => $syncStatus->provider,
-                'error'    => $e->getMessage(),
+                'error'    => $code,
             ]);
         }
+    }
+
+    /**
+     * Spec 76 F0 (M1, SEC-13): the token is unusable — drop it and stop syncing
+     * until the user reconnects (no retry loop, no silent "Connected").
+     */
+    public function markReauthRequired(User $user, string $provider, string $reason): void
+    {
+        OauthToken::where('user_id', $user->id)
+            ->where('provider', $provider)
+            ->where('purpose', 'calendar')
+            ->delete();
+
+        CalendarSyncStatus::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->where('provider', $provider)
+            ->update([
+                'status'          => 'reauth_required',
+                'last_error'      => null,
+                'last_error_code' => $reason,
+            ]);
+
+        Log::warning('Calendar connection requires re-authorization', [
+            'user_id'  => $user->id,
+            'provider' => $provider,
+            'reason'   => $reason,
+        ]);
+    }
+
+    /** D13 — inactive users and inactive tenants never sync. */
+    public function isSyncable(User $user): bool
+    {
+        return (bool) $user->is_active && (bool) ($user->tenant?->is_active ?? false);
     }
 
     private function processExternalEvents(array $events, User $user, string $provider): void
@@ -170,6 +230,7 @@ class CalendarSyncService
                     'external_etag' => $ext['etag'],
                     'last_synced_at' => now(),
                     'synced_by_user_id' => $user->id,
+                    'sync_detached_at' => null,
                 ]);
             } else {
                 Event::create([
@@ -194,13 +255,14 @@ class CalendarSyncService
     }
 
     /**
-     * Returns all providers with active or paused sync for a user.
-     * Replaces the singular getConnectedProvider() for multi-provider support.
+     * Returns the providers with an ACTIVE sync for a user.
+     * Spec 76 F0 (H3): `paused` (disconnected) is not connected — no push, no pull.
      */
     public function getConnectedProviders(User $user): \Illuminate\Support\Collection
     {
-        return CalendarSyncStatus::where('user_id', $user->id)
-            ->whereIn('status', ['active', 'paused'])
+        return CalendarSyncStatus::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
             ->pluck('provider');
     }
 
@@ -214,27 +276,18 @@ class CalendarSyncService
 
     /**
      * Return [service, accessToken] for the given provider and user.
-     * Microsoft uses application-level token + user-scoped URL.
-     * Google uses the per-user delegated OAuth token.
+     *
+     * Spec 76 F0 (D1, H1, SEC-1): delegated OAuth only. The token belongs to the
+     * user who consented and Graph is always called as `/me` — there is no
+     * application token and no routing by e-mail.
+     *
+     * @throws CalendarReauthRequired
      */
     public function resolveServiceAndToken(string $provider, User $user): array
     {
-        if ($provider === 'microsoft') {
-            // Application permissions (Azure AD org accounts — no per-user OAuth needed).
-            $appToken = $this->tokenService->getMicrosoftApplicationToken($user->tenant_id);
-            if ($appToken) {
-                return [$this->microsoftService->withUser($user->email), $appToken];
-            }
-
-            // Fallback: delegated per-user OAuth (personal @outlook.com / @hotmail.com accounts).
-            // Uses /me/events — token is scoped to the authorizing user, no email routing needed.
-            $delegatedToken = $this->tokenService->getValidUserCalendarToken($user, 'microsoft');
-            return [$this->microsoftService, $delegatedToken];
-        }
-
-        // Google: per-user delegated OAuth token
         $token = $this->tokenService->getValidUserCalendarToken($user, $provider);
-        return [$this->googleService, $token];
+
+        return [$provider === 'microsoft' ? $this->microsoftService : $this->googleService, $token];
     }
 
     private function getProviderService(string $provider): CalendarProviderInterface

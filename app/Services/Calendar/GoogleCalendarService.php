@@ -79,7 +79,7 @@ class GoogleCalendarService implements CalendarProviderInterface
                 ->get(self::BASE_URL, $params);
 
             if (!$response->successful()) {
-                throw new \RuntimeException("Google Calendar API error: {$response->status()}");
+                throw new \App\Exceptions\CalendarProviderException('Google', $response->status());
             }
 
             $data = $response->json();

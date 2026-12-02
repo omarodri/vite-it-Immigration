@@ -22,3 +22,11 @@ Artisan::command('inspire', function () {
 Schedule::command('trash:purge --days=30')->daily()->at('03:00');
 Schedule::job(new \App\Jobs\PullCalendarEventsJob)->everyFifteenMinutes();
 Schedule::job(new \App\Jobs\AutoStopExpiredTimersJob)->everyMinute()->withoutOverlapping();
+
+// Spec 76 F0 (R-D19, N12) — shared hosting (Hostinger) has no long-running
+// processes: the queue is drained from the scheduler every minute. MUST stay the
+// LAST entry so it also processes what earlier entries dispatched this minute.
+// Cron (every minute): php /path/to/artisan schedule:run >> /dev/null 2>&1
+Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --queue=high,default')
+    ->everyMinute()
+    ->withoutOverlapping(5);
