@@ -32,7 +32,7 @@ Dejar la sincronización `apps/calendar` ↔ Microsoft Outlook **segura, privada
 | Decisión | Resumen |
 |---|---|
 | D1 | Solo OAuth **delegado** (`/me`). Se eliminan el modo aplicación y la auto-provisión |
-| D2 / D16 | App Entra **del sistema**, de un solo inquilino, directorio `5dcfcd60-c5f5-446f-9df2-078baa854656` (todos los usuarios están en él) |
+| D2 / D16 | App Entra **del sistema**, de un solo inquilino, directorio `797758be-f01a-4162-bacd-ecad3ee59316` (todos los usuarios están en él) |
 | D3 / D17 | Visibilidad por evento: los privados se muestran a los demás como **"Ocupado"** sin detalles; **solo el dueño edita** |
 | D4 | Permiso nuevo `calendar_sync.connect` en una migración |
 | D5 | Sincronización **bidireccional**; un evento asignado a otro consultor se escribe en el Outlook de **ese** consultor, con su token |
@@ -88,7 +88,7 @@ Dejar la sincronización `apps/calendar` ↔ Microsoft Outlook **segura, privada
                 └───────────────┬─────────────────────────────────────────────────┘
                                 │ state+nonce+PKCE en la SESIÓN del usuario
                                 ▼
-   Entra ID (5dcfcd60-…)  ── GET callback (middleware web + auth + sesión única) ──►
+   Entra ID (797758be-…)  ── GET callback (middleware web + auth + sesión única) ──►
         token delegado cifrado + oid/upn/tid ──► calendar_sync_status (active)
                                 │
     ┌───────────────────────────┼──────────────────────────────────────────────┐
@@ -174,7 +174,7 @@ Se mantienen `unique(user_id, provider)` e `index(tenant_id, status)`.
 
 ### 4.4 Orden de migraciones
 
-1. **F0, datos:** pasar a `paused` las filas de Microsoft sin token delegado (auto-provisión). Pasar a `reauth_required` y borrar los tokens de calendario obtenidos con la app de un despacho o cuyo `tid` ≠ `5dcfcd60-…`. Los eventos importados sin consentimiento se borran según E5 (`calendar:purge-unconsented`).
+1. **F0, datos:** pasar a `paused` las filas de Microsoft sin token delegado (auto-provisión). Pasar a `reauth_required` y borrar los tokens de calendario obtenidos con la app de un despacho o cuyo `tid` ≠ `797758be-…`. Los eventos importados sin consentimiento se borran según E5 (`calendar:purge-unconsented`).
 2. **F1:** permisos `calendar_sync.connect` y `events.*` con `firstOrCreate` y asignación por rol (G4, N11). Columnas de cuenta y consentimiento. `forgetCachedPermissions()`.
 3. **F1, datos D6:** si un usuario tiene Google y Microsoft `active`, pausar el menos reciente.
 4. **F3a:** `events.is_private`.
@@ -189,7 +189,7 @@ Se mantienen `unique(user_id, provider)` e `index(tenant_id, status)`.
 | ID | Requisito | Verificación | Fase |
 |---|---|---|---|
 | SEC-1 | Sin modo aplicación: no hay `client_credentials` para calendario, ni `/users/{email}`, ni `auto_connected`, ni auto-provisión | `Http::assertNotSent` a `grant_type=client_credentials`; T-J2; grep en CI sin `withUser(` | F0 |
-| SEC-2 | Authorize, token y refresh **de calendario** usan las credenciales del sistema y el directorio `5dcfcd60-…`, nunca `common` ni la app del despacho; storage no cambia | `Http::assertSent` sobre las tres URLs; despacho con `ms_client_id` propio → se usa la app del sistema | F0 |
+| SEC-2 | Authorize, token y refresh **de calendario** usan las credenciales del sistema y el directorio `797758be-…`, nunca `common` ni la app del despacho; storage no cambia | `Http::assertSent` sobre las tres URLs; despacho con `ms_client_id` propio → se usa la app del sistema | F0 |
 | SEC-3 | El inicio del flujo es `POST …/authorize` con CSRF de Sanctum y `permission:calendar_sync.connect` | Sin permiso → 403; sin XSRF → 419 | F1 |
 | SEC-4 | `state`, `nonce` y `code_verifier` van en la **sesión** del iniciador, son de un solo uso y caducan en 10 min | T-H5-1…4 | F1 |
 | SEC-5 | PKCE S256 obligatorio | T-H5-5 | F1 |
@@ -235,7 +235,7 @@ Se mantienen `unique(user_id, provider)` e `index(tenant_id, status)`.
 
 ### 6.1 OAuth delegado y vinculación (F0 + F1)
 
-- **Credenciales (F0, N4).** Clase nueva `CalendarOAuthCredentials`: solo `config('services.microsoft.*')` y el directorio fijo. `OAuthTokenService::refreshMicrosoftToken` usa el endpoint según `purpose`: calendario → `5dcfcd60-…`; storage → sin cambios.
+- **Credenciales (F0, N4).** Clase nueva `CalendarOAuthCredentials`: solo `config('services.microsoft.*')` y el directorio fijo. `OAuthTokenService::refreshMicrosoftToken` usa el endpoint según `purpose`: calendario → `797758be-…`; storage → sin cambios.
 - **Se elimina (F0):**
   - el modo aplicación en `redirect` (`UserCalendarOAuthController.php:58-66`) y en `resolveServiceAndToken` (`CalendarSyncService.php:222-227`);
   - `withUser()`;
@@ -384,7 +384,7 @@ Se mantienen `unique(user_id, provider)` e `index(tenant_id, status)`.
 Orden: **F0 → F1 → F3a → F2 (+ lectura de F5) → F3b → F4 → F5 → F6**. Cada fase cumple el DoD de `CLAUDE.md` por su cuenta: tests de autorización y aislamiento **en la misma fase**, migraciones de permisos (G4), i18n FLAT es/en/fr, `/code-review`, `MEMORY.md`.
 
 ### F0 — Contención (M) — ✅ implementada 2026-12-01
-- [x] `CalendarOAuthCredentials` (sistema + `5dcfcd60-…`); refresh de calendario sin `/common`; storage intacto (N4, M13/I3, SEC-2)
+- [x] `CalendarOAuthCredentials` (sistema + `797758be-…`); refresh de calendario sin `/common`; storage intacto (N4, M13/I3, SEC-2)
 - [x] Quitar el modo aplicación, `withUser`, `provisionMicrosoftUsers` y la autoalta en `pull` (H1, H2, SEC-1)
 - [x] `getConnectedProviders()` / `pull()` solo `active`; desconectar = borrar token + `paused` + `sync_detached_at` (H3, D7, SEC-14)
 - [x] `CalendarReauthRequired`, `reauth_required`, lock por token (M1, M2, SEC-12, SEC-13)
@@ -393,7 +393,7 @@ Orden: **F0 → F1 → F3a → F2 (+ lectura de F5) → F3b → F4 → F5 → F6
 - [x] `queue:work` en el scheduler (N12, R-D19)
 - [x] Migración y comando `calendar:purge-unconsented` (E5), primero `--dry-run` en staging
 - [x] Tests: T-U9, T-U10, T-U12, T-U15, T-J1, T-J2, T-F6, T-F7 (Spec 73 §6) + SEC-1, SEC-2, SEC-11…SEC-15
-- [ ] **Acciones manuales (pendientes, fuera del código):** quitar en Entra el permiso de aplicación `Calendars.ReadWrite` y su consentimiento; `MICROSOFT_TENANT_ID=5dcfcd60-…` en staging y producción; crear el cron en Hostinger
+- [ ] **Acciones manuales (pendientes, fuera del código):** quitar en Entra el permiso de aplicación `Calendars.ReadWrite` y su consentimiento; `MICROSOFT_TENANT_ID=797758be-…` en staging y producción; crear el cron en Hostinger
 
 > **Notas de implementación F0:**
 > - `CalendarOAuthCredentials` (sistema + `MICROSOFT_TENANT_ID`; rechaza `common`/`organizations`/`consumers`). La renovación de calendario vive en `OAuthTokenService::refreshUserCalendarToken()`; la de storage no se tocó.
@@ -491,7 +491,7 @@ Convenciones:
    - verificar la redirect URI `{APP_URL}/api/calendar-oauth/microsoft/callback` para staging y producción;
    - poner caducidad de 6-12 meses al secreto.
 2. **`.env` en staging y producción:**
-   - `MICROSOFT_TENANT_ID=5dcfcd60-c5f5-446f-9df2-078baa854656`;
+   - `MICROSOFT_TENANT_ID=797758be-f01a-4162-bacd-ecad3ee59316`;
    - `SESSION_ENCRYPT=true`;
    - `APP_DEBUG=false`;
    - `LOG_LEVEL=warning`;

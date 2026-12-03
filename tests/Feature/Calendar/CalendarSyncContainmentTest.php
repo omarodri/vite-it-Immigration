@@ -29,7 +29,7 @@ class CalendarSyncContainmentTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const DIRECTORY = '5dcfcd60-c5f5-446f-9df2-078baa854656';
+    private const DIRECTORY = '797758be-f01a-4162-bacd-ecad3ee59316';
     private const CLIENT_ID = 'system-client-id';
     private const TOKEN_URL = 'https://login.microsoftonline.com/' . self::DIRECTORY . '/oauth2/v2.0/token';
     private const GRAPH = 'https://graph.microsoft.com/v1.0/me/events*';

@@ -480,7 +480,7 @@ Convenciones: MySQL `vite_it_testing` (ver `CLAUDE.md`), `RefreshDatabase`, **to
 | # | Pregunta (resumen) | Respuesta del usuario | Decisión resultante |
 |---|---|---|---|
 | P1 | ¿Modo aplicación o delegado? | **Delegado.** Evaluar implicaciones | **D1** — Solo OAuth delegado. Se elimina el modo aplicación (token `client_credentials`, `auto_connected`, `/users/{email}`). Evaluación en §9.1 |
-| P2 | ¿App por firma o del sistema? ¿`MICROSOFT_TENANT_ID`? ¿`@outlook.com`? | **Credenciales del sistema**; solo se sincroniza la agenda del usuario autenticado. Tenant ID `5dcfcd60-c5f5-446f-9df2-078baa854656` | **D2** — Una sola app del sistema; las credenciales Microsoft del tenant no se usan para calendario. Directorio fijo → ver implicación en §9.1 y pregunta Q1 (§13) |
+| P2 | ¿App por firma o del sistema? ¿`MICROSOFT_TENANT_ID`? ¿`@outlook.com`? | **Credenciales del sistema**; solo se sincroniza la agenda del usuario autenticado. Tenant ID `797758be-f01a-4162-bacd-ecad3ee59316` *(corregido el 2026-12-02: el valor dado inicialmente, `5dcfcd60-…`, no corresponde al directorio de Onis; el ID real se confirmó al registrar la app "VITE-IT Staging")* | **D2** — Una sola app del sistema; las credenciales Microsoft del tenant no se usan para calendario. Directorio fijo → ver implicación en §9.1 y pregunta Q1 (§13) |
 | P3 | ¿Quién ve los eventos de Outlook de un consultor? | Los eventos pueden ser **públicos o privados según la elección del usuario** | **D3** — Visibilidad por evento: los públicos se ven en el calendario compartido; los privados solo los ve su dueño. Detalle pendiente en Q2 (§13) |
 | P4 | ¿Qué roles pueden conectar su calendario? | Todos los usuarios con un rol con derecho de acceso. **Crear un permiso nuevo** | **D4** — Permiso nuevo `calendar_sync.connect` sembrado en **migración** (G4) y asignado a los roles que hoy tienen `events.view`: `super-admin`, `admin`, `consultor`, `apoyo` (interpretación; `contador`, `cliente` y `user` no tienen acceso al calendario) |
 | P5 | ¿Solo lectura o bidireccional? ¿Asignar a otro consultor escribe en su Outlook? | **Lectura y escritura en ambas direcciones.** Sí, si es posible, añadir eventos a otro consultor | **D5** — Las ediciones en la app de un evento importado vuelven a Outlook. Un evento local asignado a otro consultor se escribe en el Outlook de **ese** consultor (con su propio token; ver §9.1). Reasignar un evento importado: pregunta Q3 (§13) |
@@ -513,7 +513,7 @@ Convenciones: MySQL `vite_it_testing` (ver `CLAUDE.md`), `RefreshDatabase`, **to
 | # | Implicación | Qué exige |
 |---|---|---|
 | I1 | **Escribir en el Outlook de otro consultor** (D5) solo es posible con el token de **ese** consultor. Si B no ha conectado su calendario, el evento asignado a B queda solo en la app | El push usa el token del asignado; si no tiene conexión activa, no se hace push y la UI lo indica ("B no tiene Outlook conectado") |
-| I2 | **Directorio único** (`5dcfcd60-…`, app de un solo inquilino): solo pueden iniciar sesión cuentas de **ese** directorio de Entra (y sus invitados B2B). Cuentas `@outlook.com` y usuarios de **otras** organizaciones Microsoft 365 **no** pueden conectar | Confirmar Q1. Si las firmas tienen su propio Microsoft 365, la app debe ser **multiinquilino** (`organizations`) y el admin de cada firma puede tener que dar consentimiento |
+| I2 | **Directorio único** (`797758be-…`, app de un solo inquilino): solo pueden iniciar sesión cuentas de **ese** directorio de Entra (y sus invitados B2B). Cuentas `@outlook.com` y usuarios de **otras** organizaciones Microsoft 365 **no** pueden conectar | Confirmar Q1. Si las firmas tienen su propio Microsoft 365, la app debe ser **multiinquilino** (`organizations`) y el admin de cada firma puede tener que dar consentimiento |
 | I3 | **Refresh contra `/common` con app de un solo inquilino** (`OAuthTokenService.php:404`). Microsoft rechaza `/common` para apps de un solo inquilino (error AADSTS50194). **Muy probable:** el token deja de refrescarse a la hora y, por M1, la sync se detiene sin error visible | Refresh (y authorize/token) contra el **mismo** directorio configurado. Verificar con MP-5.1. Sube M13 a severidad **Alta** |
 | I4 | **Consentimiento:** si la organización bloquea el consentimiento de usuarios, cada consultor verá "Necesita aprobación del administrador" | Un admin de Entra concede *admin consent* a los permisos **delegados** una sola vez (no da acceso a buzones ajenos) |
 | I5 | **Vida del refresh token:** ~90 días deslizantes; se invalida si el usuario cambia la contraseña, un admin revoca sesiones, o una política de acceso condicional (MFA, dispositivo) exige interacción | Detectar `invalid_grant` / `interaction_required` → `status=error` + aviso "Reconectar" en el perfil (corrige M1) |
@@ -562,7 +562,7 @@ Notas:
 | ID | Requisito |
 |---|---|
 | R-D1 | Solo OAuth delegado (`/me`). Se eliminan `getMicrosoftApplicationToken` para calendario, `auto_connected`, `withUser(email)` y `provisionMicrosoftUsers()`. R1 y R4 quedan sustituidos |
-| R-D2 | App del sistema con directorio `5dcfcd60-…`: authorize, token **y refresh** contra ese directorio (corrige M13/I3) |
+| R-D2 | App del sistema con directorio `797758be-…`: authorize, token **y refresh** contra ese directorio (corrige M13/I3) |
 | R-D3 | Cada evento tiene visibilidad `public` o `private`. Importados: `sensitivity ∈ {private, confidential}` → `private`. En la app, el dueño puede cambiarla y el cambio viaja a Outlook (`sensitivity`). Los privados solo los ve su dueño (detalle en Q2) |
 | R-D4 | Permiso `calendar_sync.connect` (migración, G4) para `redirect`, `callback`, `pull`, `disconnect`, `retry`. Sin permiso → 403. El job y los webhooks ignoran a usuarios que lo hayan perdido |
 | R-D5 | Editar o borrar en la app un evento importado → PATCH/DELETE en el Outlook de su dueño con el token del dueño. Evento local asignado a B → push al Outlook de B si B tiene conexión activa |
@@ -623,7 +623,7 @@ El alcance resultante es un **feature grande** (seguridad OAuth, datos personale
 **Acciones fuera del código (para el responsable de Entra/servidor):**
 1. Quitar el permiso de aplicación `Calendars.ReadWrite` y su consentimiento en la app del sistema.
 2. Verificar en la app: permisos delegados `Calendars.ReadWrite`, `offline_access` y `User.Read`, con la redirect URI `{APP_URL}/api/calendar-oauth/microsoft/callback` para staging y producción.
-3. Configurar `MICROSOFT_TENANT_ID=5dcfcd60-c5f5-446f-9df2-078baa854656` en staging y producción.
+3. Configurar `MICROSOFT_TENANT_ID=797758be-f01a-4162-bacd-ecad3ee59316` en staging y producción.
 4. Para F4: URL pública HTTPS accesible desde Microsoft.
 
 ---
@@ -632,7 +632,7 @@ El alcance resultante es un **feature grande** (seguridad OAuth, datos personale
 
 | # | Pregunta | Respuesta | Decisión |
 |---|---|---|---|
-| Q1 | ¿Todos los usuarios están en el directorio `5dcfcd60-…`? | **Sí**, todos tienen cuenta en el mismo directorio | **D16** — La app sigue siendo de un solo inquilino. I2 deja de ser un riesgo. Se mantiene I3: authorize, token **y refresh** contra `5dcfcd60-…` |
+| Q1 | ¿Todos los usuarios están en el directorio `797758be-…`? | **Sí**, todos tienen cuenta en el mismo directorio | **D16** — La app sigue siendo de un solo inquilino. I2 deja de ser un riesgo. Se mantiene I3: authorize, token **y refresh** contra `797758be-…` |
 | Q2 | Privados: ¿nada u "Ocupado"? ¿Quién edita los públicos? | Los demás ven un **bloque "Ocupado" sin detalles**. **Solo el dueño** puede editar | **D17** — Ver R-D17 |
 | Q3 | Reasignar un evento importado de A a B | **Crear una copia** | **D18** — Ver R-D18 (con una salvaguarda para reuniones con asistentes) |
 | Q4 | ¿`queue:work` en producción? | Hosting compartido (Hostinger): **solo cron jobs**, sin procesos permanentes | **D19** — Ver R-D19 |
